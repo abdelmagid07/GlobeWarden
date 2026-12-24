@@ -4,7 +4,7 @@
 
 ## Overview
 
-Heliowatch is a live view of hazards on Earth and heading for it: earthquakes, storms, wildfires and floods, plus solar eruptions, asteroids and fireballs. It opens on Earth as seen from space, and zooms out to the solar system.
+Heliowatch is a live view of hazards on Earth and heading for it: earthquakes, storms, wildfires and floods, plus solar eruptions, asteroids and fireballs. It opens on Earth as seen from space, with the solar system one step away.
 
 Agencies overwrite their reports as they learn more. Heliowatch keeps every version, so it can show how the picture changed. It also checks predictions against what happened: NASA predicts when a solar eruption will reach Earth, and Heliowatch scores each prediction in public.
 
@@ -22,12 +22,14 @@ The rule for what belongs: it can affect people or spacecraft. Everything else i
 
 - **See Earth now**, with live day and night and current hazards.
 - **See what is coming**: eruptions on their way, solar storm forecasts and asteroid passes, with countdowns.
-- **Zoom out** to the solar system and watch an eruption cross space toward Earth.
+- **Go to the solar system** (offered when you zoom out, never forced) and watch an eruption cross space toward Earth.
 - **Visit a world**, starting with Mars and the latest rover photos.
 - **Check for auroras** tonight from any city, without the city leaving the browser.
 - **Open an event** to see its source and how the report changed.
 - **Replay** the great storm of May 2024, seeing only the forecasts that existed at each moment.
 - **Check the scorecard** to see how accurate the predictions have been.
+
+Panels show pictures and figures first. There are no caveat labels beside them: notes fold behind an "i", and what is predicted, estimated or not to scale is listed on the About page with the sources.
 
 ## Data sources
 
@@ -120,7 +122,7 @@ Each phase ends with a working release.
 | --- | --- | --- |
 | 1. Collect and show Earth | All pollers, version history, satellite globe, list of what is coming | Pollers run for a week with every failed check recorded |
 | 2. Go online | Cloud host, public address, backups | Anyone can open it, and polling no longer depends on a laptop |
-| 3. Solar system view | Zoom out from Earth; planets and eruptions in their real directions | A visitor can follow an eruption from the Sun to Earth |
+| 3. Solar system view | Step out from Earth; planets and eruptions in their real directions | A visitor can follow an eruption from the Sun to Earth |
 | 4. Scorecard | Scores for both kinds of prediction, with baselines | Past and live predictions are scored on a public page |
 | 5. Mars | Mars globe, latest rover photos, eruptions predicted to reach Mars | A visitor can go from Earth to today's Mars photos |
 | 6. Replay | Timeline slider | One solar storm replays from eruption to arrival |
@@ -136,13 +138,14 @@ Monitoring with Prometheus and Grafana follows once the public parts work.
 - [x] Score NASA's arrival forecasts since 2023 on a public page, next to a simple guess
 - [ ] Score NOAA's geomagnetic forecasts, once enough of our own history has built up
 - [ ] Choose a host
-- [x] Zoom from Earth to the solar system, with eruptions on their way
+- [x] Go from Earth to the solar system, with eruptions on their way
 - [x] Mars: both rovers in place on a globe, with their latest photos, routes and local time, and eruptions heading there
 - [x] Aurora tonight: NOAA's live map on the globe, and the chances for a city over the next nights
 - [x] Who's talking: spacecraft in contact with NASA's antennas, drawn where they are, with how long their signals take
 - [x] Our own arrival model, scored on the same page as NASA
 - [x] Visit the Moon with its landing sites, and Jupiter and Saturn with their moons where they are now
 - [x] Replay the storm of May 2024, from the first eruption to the auroras
+- [x] Declutter the interface and add an About page, ready to go online
 - [ ] Replay any event from our own saved history
 - [ ] Place close asteroids in the solar system, using positions from JPL Horizons
 

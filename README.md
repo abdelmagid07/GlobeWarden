@@ -65,9 +65,11 @@ The storm replay runs in the browser, so its logic has its own tests, which need
 
 `web/public/earth` holds NASA's Blue Marble (day) and Black Marble (night) for the zoomed-out globe, so the first view never waits on NASA. Closer detail comes from NASA GIBS. Live mode blends the two photos by the sun's current position; the photos themselves are not live.
 
+`web/public/features` holds the four pictures on the home panel, taken from the site itself.
+
 `web/public/sky` holds the space behind it: NASA's [Milky Way map](https://svs.gsfc.nasa.gov/4851) and [Moon map](https://svs.gsfc.nasa.gov/4720), 5,044 stars from [d3-celestial](https://github.com/ofrohn/d3-celestial) (BSD license), and maps of the Sun, planets and Saturn's rings from [Solar System Scope](https://www.solarsystemscope.com/textures/) (CC BY 4.0). Directions and the Moon's phase are real for the current moment. The Sun, Moon and planets are drawn much larger than life.
 
-Zooming out from Earth opens the solar system, drawn with Three.js. Planets are in their real directions from the Sun, but distances are squeezed so that Mercury and Neptune fit in one view. Eruptions head the way NASA measured. Their position is an estimate timed to NASA's predicted arrival, because nothing tracks them for most of the trip.
+Zooming out from Earth offers the solar system, drawn with Three.js. It never switches by itself. Planets are in their real directions from the Sun, but distances are squeezed so that Mercury and Neptune fit in one view. Eruptions head the way NASA measured. Their position is an estimate timed to NASA's predicted arrival, because nothing tracks them for most of the trip.
 
 ## Scorecard
 

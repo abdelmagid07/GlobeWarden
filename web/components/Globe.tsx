@@ -23,7 +23,7 @@ type Props = {
   home: City | null;                            // the place someone is checking for auroras
   away: boolean;                                // the solar system is showing instead
   looking: { current: EarthView };              // kept up to date with what the globe shows
-  onLeave: () => void;                          // the visitor zoomed out past the globe
+  onFar: (far: boolean) => void;                // the visitor zoomed well out, or came back in
   storm: Storm | null;                          // a past storm being replayed
   scene: Scene | null;                          // and the moment it has reached
 };
@@ -50,6 +50,7 @@ const filters = (shown: Hazard[]): Record<string, Expression> => {
   };
 };
 
+const ROOM = 1.6; // how many zoom levels out from the opening view the globe can go
 const VIEWS: View[] = ["live", "day", "night"];
 
 /** Each view is two layers: the whole Earth from this site, then NASA's detail on top. */
@@ -65,7 +66,7 @@ function satellite(id: View, near: string, far: string, view: View) {
   };
 }
 
-function buildStyle(view: View): maplibregl.StyleSpecification {
+function buildStyle(view: View, startZoom: number): maplibregl.StyleSpecification {
   const sun = liveTiles(Date.now());
   const views = [
     satellite("live", sun, sun, view),
@@ -77,6 +78,10 @@ function buildStyle(view: View): maplibregl.StyleSpecification {
     layout: { "text-field": english, "text-font": [font], "text-size": size, "text-max-width": 7, "text-padding": 6 },
     paint: { "text-color": "#fff", "text-opacity": 0.85, "text-halo-color": "#000000b0", "text-halo-width": 1.2 },
   }) as maplibregl.SymbolLayerSpecification;
+
+  // Marks shrink with the globe when it is zoomed out, or they would bury it.
+  const sized = (size: Expression): Expression =>
+    ["interpolate", ["linear"], ["zoom"], startZoom - ROOM, ["*", 0.45, size], startZoom, size] as unknown as Expression;
 
   return {
     version: 8,
@@ -105,10 +110,10 @@ function buildStyle(view: View): maplibregl.StyleSpecification {
       { id: "quakes", type: "symbol", source: "events", filter: filters([]).quakes,
         layout: { "icon-image": bySeverity((_, n) => `quake-${n}`), "symbol-sort-key": magnitude,
           "icon-allow-overlap": true, "icon-ignore-placement": true,
-          "icon-size": ["interpolate", ["linear"], magnitude, 4, 0.26, 5, 0.42, 6, 0.7, 7, 1.05, 8, 1.6] } },
+          "icon-size": sized(["interpolate", ["linear"], magnitude, 4, 0.26, 5, 0.42, 6, 0.7, 7, 1.05, 8, 1.6]) } },
       { id: "symbols", type: "symbol", source: "events", filter: filters([]).symbols,
         layout: { "icon-image": ["get", "hazard"], "icon-allow-overlap": true, "icon-ignore-placement": true,
-          "icon-size": ["match", ["get", "hazard"], "storm", 1.25, "wildfire", 0.65, 0.8] },
+          "icon-size": sized(["match", ["get", "hazard"], "storm", 1.25, "wildfire", 0.65, 0.8]) },
         paint: { "icon-opacity": ["case", ["get", "ended"], 0.6, 1] } },
       { id: "focus", type: "symbol", source: "focus",
         layout: { "icon-image": "focus", "icon-allow-overlap": true, "icon-ignore-placement": true } },
@@ -156,14 +161,14 @@ const drawFocus = () => draw(128, (c) => {
   }
 });
 
-export default function Globe({ events, shown, view, focus, onSelect, aurora, home: place, away, looking, onLeave, storm, scene }: Props) {
+export default function Globe({ events, shown, view, focus, onSelect, aurora, home: place, away, looking, onFar, storm, scene }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const skyCanvas = useRef<HTMLCanvasElement>(null);
   const skyLabels = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<maplibregl.Map | null>(null);
   const [failed, setFailed] = useState(false);
   const select = useRef(onSelect);
-  const leave = useRef(onLeave);
+  const goFar = useRef(onFar);
   const isAway = useRef(away);
   const home = useRef(2);
   // The moment the globe shows: now, except in a replay.
@@ -171,7 +176,7 @@ export default function Globe({ events, shown, view, focus, onSelect, aurora, ho
   const moment = () => replayed.current ?? Date.now();
   const redrawSky = useRef(() => {});
   const firstView = useRef(view);
-  useEffect(() => { select.current = onSelect; leave.current = onLeave; isAway.current = away; }, [onSelect, onLeave, away]);
+  useEffect(() => { select.current = onSelect; goFar.current = onFar; isAway.current = away; }, [onSelect, onFar, away]);
 
   useEffect(() => {
     maplibregl.setWorkerUrl("/maplibre/maplibre-gl-worker.mjs");
@@ -191,10 +196,10 @@ export default function Globe({ events, shown, view, focus, onSelect, aurora, ho
     try {
       m = new maplibregl.Map({
         container: box.current!,
-        style: buildStyle(firstView.current),
+        style: buildStyle(firstView.current, startZoom),
         center: [lng, 18],
         zoom: startZoom,
-        minZoom: startZoom - 0.7,
+        minZoom: Math.max(-2, startZoom - ROOM), // MapLibre goes no lower than -2
         maxZoom: MAX_ZOOM + 1,
         dragRotate: false,
         pitchWithRotate: false,
@@ -234,17 +239,22 @@ export default function Globe({ events, shown, view, focus, onSelect, aurora, ho
     m.on("move", drawSky);
     m.on("resize", drawSky);
     home.current = startZoom;
-    // Zooming out past the smallest globe continues into the solar system.
-    // The map also dips outward by itself when flying between events, so check that a person did it.
+    // Once the globe is small, the page offers the solar system. It never goes there by itself.
+    // The map also dips outward when flying between events, so check that a person did it. Going by
+    // the size on screen, not the zoom, because the same zoom looks bigger away from the equator.
     let zoomedOut = -Infinity;
     const canvas = m.getCanvasContainer();
     canvas.addEventListener("wheel", (e) => { if (e.deltaY > 0) zoomedOut = performance.now(); }, { passive: true });
     canvas.addEventListener("touchmove", (e) => { if (e.touches.length === 2) zoomedOut = performance.now(); }, { passive: true });
     canvas.addEventListener("keydown", (e) => { if (e.key === "-") zoomedOut = performance.now(); });
-    m.on("zoom", () => {
-      if (!isAway.current && performance.now() - zoomedOut < 1000 && m.getZoom() <= startZoom - 0.6) leave.current();
-    });
     drawSky();
+    const fullSize = looking.current.pixels;
+    let far = false;
+    m.on("zoom", () => {
+      const size = looking.current.pixels / fullSize;
+      const next = far ? size < 0.85 : size < 0.72 && !isAway.current && performance.now() - zoomedOut < 1000;
+      if (next !== far) goFar.current((far = next));
+    });
 
     m.on("style.load", () => {
       m.setSky({ "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 0, 0.22, 4, 0.22, 6, 0] });
@@ -314,9 +324,15 @@ export default function Globe({ events, shown, view, focus, onSelect, aurora, ho
     if (map && events) map.getSource<maplibregl.GeoJSONSource>("events")?.setData(events);
   }, [map, events]);
 
-  // Come back to the whole globe, not to the zoom that led away from it.
+  // Come back to the whole globe, not to the zoom that led away from it. Wait until it has faded out.
   useEffect(() => {
-    if (map && away) map.jumpTo({ zoom: home.current });
+    if (!map || !away) return;
+    const timer = setTimeout(() => {
+      // The same zoom level shows a bigger globe near the poles, so take that back out.
+      const flat = (degrees: number) => Math.cos((degrees * Math.PI) / 180);
+      map.jumpTo({ zoom: home.current + Math.log2(flat(map.getCenter().lat) / flat(18)) });
+    }, 700);
+    return () => clearTimeout(timer);
   }, [map, away]);
 
   useEffect(() => {

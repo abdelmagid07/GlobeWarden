@@ -1,10 +1,12 @@
 "use client";
 
 import { Body, Equator, Horizon, Illumination, Observer } from "astronomy-engine";
+import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   chanceAt, cities, isDark, kpNeeded, liveMap, nearest, nights, search, unpack, type Aurora, type City, type Level, type Night,
 } from "@/lib/aurora";
+import { Gauge, Head, Stats } from "./ui";
 
 type Props = {
   aurora: Aurora | null; failed: boolean; city: City | null; now: number;
@@ -12,16 +14,22 @@ type Props = {
 };
 
 const VERDICTS: Record<Level, string> = { 3: "Good chance", 2: "Possible, low in the sky", 1: "Slim chance", 0: "Not expected" };
+const SHORT: Record<Level, string> = { 3: "Good", 2: "Low in sky", 1: "Slim", 0: "Unlikely" };
 const verdict = (n: Night) => (n.kp === null ? "No forecast yet" : VERDICTS[n.level]);
 
 function explain(city: City, night: Night): string {
   const pole = city.magnetic > 0 ? "north" : "south";
   const inside = Math.abs(city.magnetic) > 75;
   const look = inside ? (pole === "north" ? "south" : "north") : pole;
-  if (night.level === 3) return `Auroras could be overhead. Get away from city lights and look up, then ${pole}.`;
-  if (night.level === 2) return `They should be ${look} of you, so find a dark spot with a clear view ${look}.`;
-  if (night.level === 1) return `Only a bright display would show, low on the ${look}ern horizon.`;
-  return "They aren’t forecast to come close enough to see from here.";
+  if (night.level === 3) return `Look up, then ${pole}, away from city lights`;
+  if (night.level === 2) return `Find a dark spot with a clear view ${look}`;
+  if (night.level === 1) return `Only a bright display would show, low in the ${look}`;
+  return "Not forecast to come close enough";
+}
+
+/** A night's chance as three steps, so a few nights compare at a glance. */
+export function Steps({ level }: { level: Level }) {
+  return <span className="steps" aria-hidden="true">{[1, 2, 3].map((n) => <i key={n} className={level >= n ? "on" : undefined} />)}</span>;
 }
 
 const short = (kp: number) => String(Math.round(kp * 10) / 10);
@@ -31,7 +39,7 @@ function moonAt(city: City, time: number): string {
   const [date, observer] = [new Date(time), new Observer(city.lat, city.lon, 0)];
   const spot = Equator(Body.Moon, date, observer, true, true);
   const lit = Math.round(Illumination(Body.Moon, date).phase_fraction * 100);
-  return Horizon(date, observer, spot.ra, spot.dec, "normal").altitude < 0 ? "Below the horizon" : `Up, ${lit}% lit${lit > 60 ? ", which hides faint auroras" : ""}`;
+  return Horizon(date, observer, spot.ra, spot.dec, "normal").altitude < 0 ? "Not up" : `Up, ${lit}% lit`;
 }
 
 export default function AuroraPanel({ aurora, failed, city, now, onCity, onClose }: Props) {
@@ -43,35 +51,39 @@ export default function AuroraPanel({ aurora, failed, city, now, onCity, onClose
   const allNight = tonight && tonight.to - tonight.from >= 23 * 3_600_000;
   const current = city && grid && isDark(city, now) ? Math.round(chanceAt(grid, city.lat, city.lon)) : null;
   const needed = city ? kpNeeded(city.magnetic) : null;
-  const name = (n: Night) => new Date(n.from).toLocaleDateString(undefined, { timeZone: city!.zone, weekday: "long" });
+  const name = (n: Night) => (n === tonight ? "Tonight" : new Date(n.from).toLocaleDateString(undefined, { timeZone: city!.zone, weekday: "short" }));
   return (
     <section className="detail">
-      <button className="back" onClick={onClose}>← All events</button>
-      <h2>Aurora tonight</h2>
+      <button className="back" onClick={onClose}>← Earth</button>
+      <Head big title="Aurora tonight" note={<>The green glow is where NOAA expects auroras in the next hour. The verdict for a city is our reading of NOAA’s activity forecast, and doesn’t include clouds. Activity (Kp) runs from 0 to 9. Times are the city’s own. Your city never leaves this browser. <Link href="/about">Sources</Link></>} />
       <Finder city={city} typed={typed} onType={setTyped} onCity={onCity} />
-      {!city && typed === null && <p className="hint">{aurora && !grid ? "NOAA’s live map isn’t available right now." : "The green glow is where NOAA expects auroras in the next hour."} Your city is never sent or saved.</p>}
+      {!city && typed === null && <p className="hint">{aurora && !grid ? "NOAA’s live map isn’t available right now." : <><i className="glow" />Auroras expected within the hour</>}</p>}
       {failed && !aurora && <p className="hint">Couldn’t load the forecast. Trying again every few minutes.</p>}
       {typed === null && city && aurora && !tonight && (aurora.slots.length > 0
-        ? <p className="about">It doesn’t get dark enough here in the next few days.</p>
+        ? <p className="about">Not dark enough here for the next few days</p>
         : <p className="hint">NOAA’s forecast isn’t available right now.</p>)}
       {typed === null && city && tonight && (
         <>
           <p className="headline">{verdict(tonight)}</p>
-          <p className="about">{tonight.kp === null ? "NOAA hasn’t published activity for these hours yet." : explain(city, tonight)}</p>
-          <dl>
-            {tonight.level > 0 && <><dt>Best around</dt><dd>{tonight.best - now < 600_000 ? "Now" : `${clock(tonight.best, city.zone)} there`}</dd></>}
-            <dt>Dark</dt><dd>{allNight ? "All day and night" : `${tonight.from <= now ? "Now" : clock(tonight.from, city.zone)} to ${clock(tonight.to, city.zone)}`}</dd>
-            {current !== null && <><dt>Overhead now</dt><dd>{current < 3 ? "Unlikely" : `${current}% chance`}</dd></>}
-            {tonight.level > 0 && <><dt>Moon then</dt><dd>{moonAt(city, tonight.best)}</dd></>}
-            {tonight.kp !== null && <><dt>Activity</dt><dd>Kp {short(tonight.kp)} forecast{tonight.level === 0 && (needed !== null ? `, needs ${short(needed)}` : ", too far even for the strongest storms")}</dd></>}
-          </dl>
+          <p className="about">{tonight.kp === null ? "NOAA hasn’t published activity for these hours yet" : explain(city, tonight)}</p>
           {later.length > 0 && (
+            <ol className="nights">{ahead.map((n) => (
+              <li key={n.from}><Steps level={n.level} /><b>{name(n)}</b><small>{n.kp === null ? "No forecast" : SHORT[n.level]}</small></li>
+            ))}</ol>
+          )}
+          <Stats items={[
+            tonight.level > 0 && ["Best time", tonight.best - now < 600_000 ? "Now" : clock(tonight.best, city.zone)],
+            ["Dark", allNight ? "All day and night" : tonight.from <= now ? `Until ${clock(tonight.to, city.zone)}` : `From ${clock(tonight.from, city.zone)}`, !allNight && tonight.from > now && `to ${clock(tonight.to, city.zone)}`],
+            current !== null && ["Overhead now", current < 3 ? "Unlikely" : `${current}%`],
+            tonight.level > 0 && ["Moon then", moonAt(city, tonight.best)],
+          ]} />
+          {tonight.kp !== null && (
             <section>
-              <h2>After that</h2>
-              <ol>{later.map((n) => <li key={n.from} className="row plain"><span>{name(n)}</span><time>{verdict(n)}</time></li>)}</ol>
+              <Head title="Forecast activity" right={`Kp ${short(tonight.kp)}`} />
+              <Gauge kp={tonight.kp} mark={needed !== null && needed > tonight.kp ? { at: needed, label: "needed here" } : undefined} />
+              {needed === null && <p className="hint">Too far for even the strongest storms</p>}
             </section>
           )}
-          <p className="hint credit">Clouds aren’t included, so check your local weather. Kp measures how disturbed Earth’s magnetic field is, from 0 to 9. Forecast: NOAA. Places: GeoNames.</p>
         </>
       )}
     </section>

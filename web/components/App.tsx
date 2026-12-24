@@ -1,9 +1,10 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ago, ALL_HAZARDS, dateTime, getJson, HAZARDS, SEVERITY, SOURCES,
+  ago, ALL_HAZARDS, dateTime, getJson, SOURCES,
   type Eruption, type EventCollection, type EventDetail, type Hazard, type SourceStatus, type Space, type Version,
 } from "@/lib/hazards";
 import { liveMap, type Aurora, type City } from "@/lib/aurora";
@@ -14,10 +15,11 @@ import type { SaturnMoons } from "@/lib/moons";
 import type { Scorecard } from "@/lib/scorecard";
 import { LENGTH, playedAt, sceneAt, STORM, type Storm } from "@/lib/replay";
 import type { Focus } from "./Globe";
-import { Detail, Lists } from "./Panels";
+import Layers, { PERIODS } from "./Layers";
+import { Detail, Lists, type Tab } from "./Panels";
 import ReplayBar from "./ReplayBar";
 import type { EarthView } from "./SolarSystem";
-import Symbol from "./Symbol";
+import { Choice } from "./ui";
 
 // The globe needs a real browser, so it is never rendered on the server.
 const Globe = dynamic(() => import("./Globe"), { ssr: false });
@@ -30,7 +32,6 @@ const NONE: Eruption[] = [];
 const NOTHING: Hazard[] = [];
 const NO_ROVERS: Rover[] = [];
 const SILENCE: Contact[] = [];
-const PERIODS = [[1, "24 hours"], [7, "7 days"], [30, "30 days"]] as const;
 const VIEWS: [View, string, string][] = [
   ["live", "Live", "Day and night where they are right now"],
   ["day", "Day", "The whole Earth in daylight"],
@@ -48,6 +49,9 @@ export default function App() {
   const [offline, setOffline] = useState(false);
   const [now, setNow] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
+  const [tab, setTab] = useState<Tab>("strongest");
+  const [layers, setLayers] = useState(false); // the menu is open
+  const [far, setFar] = useState(false);       // the globe is zoomed well out
   const [detail, setDetail] = useState<{ key: string; data: EventDetail | null } | null>(null);
 
   // "leaving" is the flight back to Earth, before the globe takes over again.
@@ -109,7 +113,7 @@ export default function App() {
   }, []);
 
   const goSolar = useCallback((to: string | null) => {
-    setWatching(false);
+    setWatching(false); setLayers(false);
     clock.current = Date.now();
     setAhead(null); setPlaying(false); setSelected(null); setTarget(to); setMounted(true); setTrip((n) => n + 1); setPlace("solar");
   }, []);
@@ -117,6 +121,7 @@ export default function App() {
     clock.current = Date.now();
     setAhead(null); setPlaying(false); setTarget(null); setPlace((p) => (p === "solar" ? "leaving" : p));
   }, []);
+  const openAurora = useCallback(() => { setSelected(null); goEarth(); setWatching(true); }, [goEarth]);
   const arrived = useCallback(() => setPlace("earth"), []);
 
   const played = useRef(0);
@@ -125,7 +130,7 @@ export default function App() {
     setAt(played.current);
   }, []);
   const startReplay = useCallback(() => {
-    setWatching(false); setSelected(null); setTarget(null); setAhead(null); setPlaying(false); setWitness(null);
+    setWatching(false); setLayers(false); setSelected(null); setTarget(null); setAhead(null); setPlaying(false); setWitness(null);
     setStormFailed(false);
     seek(0);
     setRolling(!window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -243,12 +248,13 @@ export default function App() {
   const close = useCallback(() => setSelected(null), []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key !== "Escape") return;
+      if (layers) { setLayers(false); return; }
       if (replaying) endReplay();
       close(); setTarget(null); setWatching(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [close, replaying, endReplay]);
+  }, [close, replaying, endReplay, layers]);
 
   // On phones the whole panel scrolls, so start each new view at its top.
   const panel = useRef<HTMLElement>(null);
@@ -290,7 +296,7 @@ export default function App() {
         <div className={place === "solar" || place === "leaving" ? "view gone" : "view"}>
           <Globe events={events} shown={replaying ? NOTHING : shown} view={storm && replaying ? "day" : view} focus={focus} onSelect={pick}
             aurora={watching ? liveMap(aurora, now) : null} home={watching ? city : where === "earth" ? witness : null} storm={replaying ? storm : null} scene={scene}
-            away={place !== "earth"} looking={looking} onLeave={() => { if (!replaying) goSolar(null); }} />
+            away={place !== "earth"} looking={looking} onFar={setFar} />
         </div>
         {mounted && (
           <div className={place === "earth" ? "view over gone" : "view over"}>
@@ -298,33 +304,39 @@ export default function App() {
               earthView={() => looking.current} onSelect={(to) => { if (!replaying) visit(to); }} onZoomIn={() => { if (!replaying) goEarth(); }} onEarth={arrived} />
           </div>
         )}
+        {far && place === "earth" && !replaying && (
+          <button className="onward" onClick={() => goSolar(null)}>
+            Solar system
+            <svg viewBox="0 0 28 12" width="28" height="12" aria-hidden="true"><path d="M0 6H26M20.500 1L26 6L20.500 11" fill="none" stroke="currentColor" strokeWidth="1.300" /></svg>
+          </button>
+        )}
       </div>
 
       <aside ref={panel}>
         <header>
           <h1>Heliowatch</h1>
-          <p>Hazards on Earth, and heading for it</p>
+          <Link href="/about">About</Link>
         </header>
         <div className="scroll" key={replaying ? "replay" : selected ?? target ?? (watching ? "aurora" : place)}>
           {replaying
             ? <ReplayPanel storm={storm} scene={scene} failed={stormFailed} city={witness} onClose={endReplay} onJump={(t) => { setRolling(false); seek(playedAt(t)); }}
                 onCity={(c, best) => { setWitness(c); setRolling(false); if (best !== null) seek(playedAt(best)); }} />
             : place === "solar"
-            ? <SolarPanel target={target} eruptions={eruptions} space={space} card={card} mars={mars} saturn={saturn} signals={signals} signalsFailed={signalsFailed} now={ahead ?? now} onSelect={visit} onEarth={goEarth} onReplay={startReplay} />
+            ? <SolarPanel target={target} eruptions={eruptions} space={space} card={card} mars={mars} saturn={saturn} signals={signals} signalsFailed={signalsFailed} now={ahead ?? now} onSelect={visit} onEarth={goEarth} onReplay={startReplay} onAurora={openAurora} />
             : watching
             ? <AuroraPanel aurora={aurora} failed={auroraFailed} city={city} now={now} onCity={setCity} onClose={() => setWatching(false)} />
             : selected
             ? <Detail loading={!current} detail={current?.data ?? null} now={now} onClose={close} />
-            : <Lists notable={notable} changes={changes} space={space} now={now} onSelect={setSelected} onEruption={goSolar} onAurora={() => { setSelected(null); setWatching(true); }} onSignals={() => goSolar(SIGNALS)} onReplay={startReplay}
+            : <Lists notable={notable} changes={changes} space={space} now={now} onSelect={setSelected} onEruption={goSolar} onAurora={openAurora} tab={tab} onTab={setTab} onSignals={() => goSolar(SIGNALS)} onReplay={startReplay}
                 period={PERIODS.find(([value]) => value === days)![1]} />}
         </div>
-        {!replaying && <footer aria-live="polite" title={checks.join("\n")}>
-          {offline
-            ? <p className="late">{events ? "Can’t reach the server. Showing the last data received." : "Can’t reach the server. Trying again every minute."}</p>
-            : late.length > 0
-              ? late.map((s) => <p key={s.source} className="late">{SOURCES[s.source]} is late: {s.last_success ? `last checked ${ago(s.last_success, now)}` : "not checked yet"}</p>)
-              : status.length > 0 && <p>All {status.length} agencies’ feeds are up to date</p>}
-        </footer>}
+        {!replaying && (offline || late.length > 0) && (
+          <footer aria-live="polite" title={checks.join("\n")}>
+            {offline
+              ? <p className="late">{events ? "Can’t reach the server. Showing the last data received." : "Can’t reach the server. Trying again every minute."}</p>
+              : late.map((s) => <p key={s.source} className="late">{SOURCES[s.source]} is late: {s.last_success ? `last checked ${ago(s.last_success, now)}` : "not checked yet"}</p>)}
+          </footer>
+        )}
       </aside>
 
       <div className="toolbar">
@@ -332,49 +344,26 @@ export default function App() {
           <ReplayBar at={at} time={scene.time} playing={rolling} onSeek={seek}
             onPlay={() => { if (!rolling && at >= LENGTH) seek(0); setRolling(!rolling); }} />
         ) : (<>
-        <div role="group" aria-label="View" className="places">
-          <button aria-pressed={place !== "solar"} onClick={goEarth}>Earth</button>
-          <button aria-pressed={place === "solar"} onClick={() => { if (place === "earth") goSolar(null); else setTarget(null); }}>Solar system</button>
-        </div>
-        {place === "solar" ? (
-          <>
-            <div className="time">
-              {end && !listening && <button onClick={() => { if (playing || ahead) { setPlaying(false); setAhead(null); clock.current = Date.now(); } else setPlaying(true); }}>
-                {playing || ahead ? "Back to now" : "Play ahead to arrival"}</button>}
-              <span>{ahead ? `${dateTime(new Date(ahead).toISOString())}, predicted` : "Showing now"}</span>
-            </div>
-            <span className="scale-note">Directions are real. Sizes and distances aren’t to scale.</span>
-          </>
-        ) : (
-          <>
-        <div role="group" aria-label="Hazards shown">
-          {ALL_HAZARDS.map((h) => (
-            <button key={h} aria-pressed={shown.includes(h)} onClick={() => toggle(h)}
-              title={events ? `${counts[h].toLocaleString()} shown` : undefined}>
-              <Symbol hazard={h} />{HAZARDS[h].label}
-            </button>
-          ))}
-        </div>
-        <ol className="scale" aria-label="Earthquake colors by magnitude">
-          {SEVERITY.map((q, i) => (
-            <li key={q.from} title={q.label} style={{ borderColor: q.color }}>
-              {i === 0 ? "<2.5" : `${q.from}${i === SEVERITY.length - 1 ? "+" : ""}`}
-              <span className="sr-only">: {q.label}</span>
-            </li>
-          ))}
-        </ol>
-        <div className="end">
-          <select aria-label="Time period" value={days} onChange={(e) => setDays(Number(e.target.value))}>
-            {PERIODS.map(([value, label]) => <option key={value} value={value}>Past {label}</option>)}
-          </select>
-          <div role="group" aria-label="Earth view" className="views">
-            {VIEWS.map(([value, label, hint]) => (
-              <button key={value} title={hint} aria-pressed={view === value} onClick={() => setView(value)}>{label}</button>
-            ))}
+          <div role="group" aria-label="Place" className="choice places">
+            <button aria-pressed={place !== "solar"} onClick={goEarth}>Earth</button>
+            <button aria-pressed={place === "solar"} onClick={() => { if (place === "earth") goSolar(null); else setTarget(null); }}>Solar system</button>
           </div>
-        </div>
-          </>
-        )}
+          {place === "solar" ? (
+            <div className="end">
+              {ahead && <span className="when">{dateTime(new Date(ahead).toISOString())}</span>}
+              {end && !listening && (
+                <button onClick={() => { if (playing || ahead) { setPlaying(false); setAhead(null); clock.current = Date.now(); } else setPlaying(true); }}>
+                  {!(playing || ahead) && <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M2 1L11 6L2 11z" fill="currentColor" /></svg>}
+                  {playing || ahead ? "Back to now" : "Play ahead"}
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="end">
+              <Choice label="Earth view" options={VIEWS} value={view} onChange={setView} />
+              <Layers open={layers} onOpen={setLayers} shown={shown} onToggle={toggle} counts={events ? counts : null} days={days} onDays={setDays} />
+            </div>
+          )}
         </>)}
       </div>
     </main>

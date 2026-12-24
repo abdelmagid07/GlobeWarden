@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ago, dateTime, until } from "@/lib/hazards";
+import { ago, dateTime } from "@/lib/hazards";
+import { Head, Lane, left, share, Stats } from "./ui";
 import { marsTime, PLACES, type Mars, type Photo, type Rover } from "@/lib/mars";
 
 /** What's on Mars: the rovers, and any eruptions heading there. */
@@ -13,27 +14,23 @@ export function MarsToday({ mars, now, onSelect }: { mars: Mars | null; now: num
       {mars.rovers.length > 0 && (
         <section>
           <h2>Rovers at work</h2>
-          <ol>{mars.rovers.map((r) => (
+          <ol className="rovers">{mars.rovers.map((r) => (
             <li key={r.name}>
-              <button className="row rover" onClick={() => onSelect(r.name)}>
+              <button className="rover" onClick={() => onSelect(r.name)}>
                 {/* eslint-disable-next-line @next/next/no-img-element -- NASA already serves small versions */}
                 <img src={r.photos[0].small} alt="" loading="lazy" />
-                <span>{r.name}<small>{PLACES[r.name]?.where}, {marsTime(now, r.lon)} there</small></span>
+                <span>{r.name}<small>{marsTime(now, r.lon)} there</small></span>
               </button>
             </li>
           ))}</ol>
         </section>
       )}
       <section>
-        <h2>Heading for Mars</h2>
-        {next.length === 0 ? <p className="hint">NASA expects no solar eruptions here.</p> : (
-          <ol>{next.map((a) => (
-            <li key={a.source_id} className="row plain">
-              <span>Solar eruption<small>{a.glancing ? "Likely a glancing blow" : "Could hit directly"}</small></span>
-              <time dateTime={a.arrives} title={`NASA predicts ${dateTime(a.arrives)}`}>{until(a.arrives, now)}</time>
-            </li>
-          ))}</ol>
-        )}
+        <Head title="Heading for Mars" />
+        {/* NASA names each eruption after the moment it left the Sun. */}
+        <Lane to="Mars" trips={next.slice(0, 5).map((a) => ({
+          id: a.source_id, part: share(Date.parse(`${a.source_id.slice(0, 19)}Z`), Date.parse(a.arrives), now), when: left(a.arrives, now), glancing: a.glancing }))} />
+        {next.length === 0 && <p className="hint">No solar eruptions on the way</p>}
       </section>
     </>
   );
@@ -72,27 +69,25 @@ export function RoverPanel({ rover, now }: { rover: Rover; now: number }) {
     <>
       <h2>{rover.name}</h2>
       <p className="about">{place?.about}</p>
-      <dl>
-        <dt>Where</dt><dd>{place?.where}</dd>
-        <dt>Time there</dt><dd>{marsTime(now, rover.lon)}</dd>
-        <dt>Driven</dt><dd>{rover.driven_km.toFixed(1)} km since {place?.landed.slice(0, 4)}</dd>
-        <dt>Mars days</dt><dd>{Math.max(rover.sol, rover.photos[0].sol).toLocaleString()}</dd>
-      </dl>
+      <Stats items={[
+        ["Where", place?.where],
+        ["Time there", marsTime(now, rover.lon)],
+        ["Since", place?.landed.slice(0, 4)],
+        ["Mars days", Math.max(rover.sol, rover.photos[0].sol).toLocaleString()],
+      ]} />
       <section>
-        <h2>Latest photos</h2>
+        <Head title="Latest photos" right={ago(rover.photos[0].taken, now)} />
         <ul className="photos">{rover.photos.map((p, i) => (
           <li key={p.large}><button onClick={() => setOpen(i)} aria-label={`Open photo from ${dateTime(p.taken)}`}>
             {/* eslint-disable-next-line @next/next/no-img-element -- NASA already serves small versions */}
             <img src={p.small} alt="" loading="lazy" />
           </button></li>
         ))}</ul>
-        <p className="hint">Newest taken {ago(rover.photos[0].taken, now)}. {rover.name === "Curiosity" ? "Its navigation camera is black and white." : "Colors are straight from the camera."}</p>
       </section>
       <section>
-        <h2>The drive so far</h2>
+        <Head title="The drive so far" right={`${rover.driven_km.toFixed(1)} km`} />
         <Route rover={rover} />
       </section>
-      <p className="hint credit">Photos and positions: NASA/JPL-Caltech{rover.name === "Perseverance" && "/ASU/MSSS"}. Checked {ago(rover.checked_at, now)}.</p>
       {open !== null && <Viewer rover={rover} index={open} onMove={setOpen} />}
     </>
   );

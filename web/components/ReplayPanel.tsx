@@ -3,7 +3,8 @@
 import { useMemo, useState } from "react";
 import { nights, type City, type Level, type Night } from "@/lib/aurora";
 import { BEATS, moment, span, type Scene, type Storm } from "@/lib/replay";
-import { Finder } from "./AuroraPanel";
+import { Finder, Steps } from "./AuroraPanel";
+import { Gauge, Head } from "./ui";
 
 type Props = {
   storm: Storm | null; scene: Scene | null; failed: boolean; city: City | null;
@@ -19,15 +20,15 @@ export const stormNights = (storm: Storm, city: City): Night[] =>
 const bestOf = (found: Night[]) => found.reduce<Night | null>((best, n) => (!best || n.level > best.level || (n.level === best.level && n.kp! > best.kp!) ? n : best), null);
 
 function outcome(city: City, best: Night | null): string {
-  if (!best) return "It never got dark enough here during the storm.";
+  if (!best) return "It never got dark enough here";
   const pole = city.magnetic > 0 ? "north" : "south";
-  if (best.level === 3) return "With clear, dark skies, auroras could have filled the sky here.";
-  if (best.level === 2) return `With clear, dark skies, auroras could have shown low in the ${pole}.`;
-  if (best.level === 1) return `Only the brightest displays could have shown here, low on the ${pole}ern horizon.`;
+  if (best.level === 3) return "Auroras could have filled a clear, dark sky";
+  if (best.level === 2) return `Auroras could have shown low in the ${pole}, in clear, dark skies`;
+  if (best.level === 1) return `Only the brightest displays could have shown, low in the ${pole}`;
   // People reported seeing this storm from as low as 30° magnetic latitude.
   return Math.abs(city.magnetic) >= 30
-    ? "By the usual rule this is too far from the poles. Yet in this storm, some people did report auroras from this far away."
-    : "This is too close to the equator. Very few reports came from this far away.";
+    ? "Too far by the usual rule, yet some people did report auroras from this far away"
+    : "Too close to the equator. Very few reports came from this far away.";
 }
 
 export default function ReplayPanel({ storm, scene, failed, city, onCity, onJump, onClose }: Props) {
@@ -40,7 +41,9 @@ export default function ReplayPanel({ storm, scene, failed, city, onCity, onJump
   return (
     <section className="detail replay">
       <button className="back" onClick={onClose}>← Back to live</button>
-      <h2>The great storm of May 2024</h2>
+      <Head big title="The great storm of May 2024" note={scene?.scene === "earth"
+        ? <>How far the glow reaches is an estimate from measured magnetic activity. The ribbon shapes are made up, and clouds aren’t included. Your city never leaves this browser. Activity: <a href="https://kp.gfz.de" target="_blank" rel="noreferrer">GFZ Potsdam</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>. How far people saw it: <a href="https://gc.copernicus.org/articles/7/297/2024/" target="_blank" rel="noreferrer">Grandin and others, 2024</a>.</>
+        : <>You only see forecasts whose simulations had finished by this moment. The clouds’ positions are estimates, timed to when they really arrived. Data: <a href="https://ccmc.gsfc.nasa.gov/tools/DONKI/" target="_blank" rel="noreferrer">NASA DONKI</a>.</>} />
       {!storm && <p className="hint">{failed ? "Couldn’t load the replay. Go back and try again." : "Loading…"}</p>}
       {storm && scene && last && (
         <>
@@ -49,8 +52,9 @@ export default function ReplayPanel({ storm, scene, failed, city, onCity, onJump
               <small className="under">{last.glancing ? "NASA’s forecast of a glancing blow" : "NASA’s forecast at this moment"}</small></p>
           ) : (
             <p className="headline">Activity {kpText(scene.kp)} of 9
-              <small className="under">{scene.beat === 7 ? `Arrived ${span(scene.late)} after NASA’s forecast` : "NOAA’s scale calls 5 and over a storm"}</small></p>
+              {scene.beat === 7 && <small className="under">Arrived {span(scene.late)} after NASA’s forecast</small>}</p>
           )}
+          {scene.scene === "earth" && <Gauge kp={scene.kp} />}
           <h3 className="beat">{BEATS[scene.beat].title}</h3>
           <p className="about">{BEATS[scene.beat].text}</p>
 
@@ -73,16 +77,12 @@ export default function ReplayPanel({ storm, scene, failed, city, onCity, onJump
                 <>
                   <p className="about">{outcome(city, best)}</p>
                   <ol>{found.map((n) => (
-                    <li key={n.from}><button className="row plain" onClick={() => onJump(n.best)} title="Show this moment"><span>{day(n)}</span><time>{VERDICTS[n.level]}</time></button></li>
+                    <li key={n.from}><button className="row plain" onClick={() => onJump(n.best)} title="Show this moment"><span>{day(n)}</span><time><Steps level={n.level} />{VERDICTS[n.level]}</time></button></li>
                   ))}</ol>
                 </>
               )}
-              {typed === null && !city && <p className="hint">Your city is never sent or saved.</p>}
             </section>
           )}
-          <p className="hint credit">{scene.scene === "solar"
-            ? <>You only see forecasts whose simulations had finished by this moment. The clouds’ positions are estimates, timed to when they really arrived. Data: <a href="https://ccmc.gsfc.nasa.gov/tools/DONKI/" target="_blank" rel="noreferrer">NASA DONKI</a>.</>
-            : <>How far the glow reaches is an estimate from measured magnetic activity. The ribbon shapes are made up, and clouds aren’t included. Activity: <a href="https://kp.gfz.de" target="_blank" rel="noreferrer">GFZ Potsdam</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>. How far people saw it: <a href="https://gc.copernicus.org/articles/7/297/2024/" target="_blank" rel="noreferrer">Grandin and others, 2024</a>.</>}</p>
         </>
       )}
     </section>

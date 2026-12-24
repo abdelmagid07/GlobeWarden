@@ -1,9 +1,11 @@
 import {
-  ago, cleanTitle, dateTime, describeChange, HAZARDS, measure, severity, SOURCES,
+  ago, cleanTitle, dateTime, describeChange, HAZARDS, measure, SEVERITY, severity, SOURCES,
   type Change, type EventDetail, type EventProperties, type Space, type Version,
 } from "@/lib/hazards";
+import Features from "./Features";
 import SpaceList from "./SpaceList";
 import Symbol from "./Symbol";
+import { Choice, Head, Stats } from "./ui";
 
 /** "4.4" crossed out, then "4.6": the old value stays visible. */
 function ChangeText({ change }: { change: Change }) {
@@ -11,10 +13,15 @@ function ChangeText({ change }: { change: Change }) {
   return <>Magnitude <del>{change.before}</del> <ins>{change.after}</ins></>;
 }
 
+export type Tab = "strongest" | "revised";
+const TABS = [["strongest", "On Earth", "Active storms and the strongest earthquakes"], ["revised", "Revised", "Agencies overwrite their reports. Every version is kept here."]] as const;
+
 type ListProps = {
   notable: EventProperties[] | null;
   changes: Version[];
   space: Space | null;
+  tab: Tab;
+  onTab: (tab: Tab) => void;
   onEruption: (id: string) => void;
   onAurora: () => void;
   onSignals: () => void;
@@ -24,45 +31,67 @@ type ListProps = {
   onSelect: (key: string) => void;
 };
 
-export function Lists({ notable, changes, space, period, now, onSelect, onEruption, onAurora, onSignals, onReplay }: ListProps) {
+export function Lists({ notable, changes, space, tab, onTab, period, now, onSelect, onEruption, onAurora, onSignals, onReplay }: ListProps) {
   return (
     <>
-      <SpaceList space={space} now={now} onEruption={onEruption} onAurora={onAurora} onSignals={onSignals} onReplay={onReplay} />
+      <SpaceList space={space} now={now} onEruption={onEruption} />
       <section>
-        <h2>On Earth, past {period}</h2>
-        {!notable && <p className="hint">Loading…</p>}
-        {notable?.length === 0 && <p className="hint">No active storms or earthquakes in this period.</p>}
-        <ol>
-          {notable?.map((e) => (
-            <li key={e.key}>
-              <button className="row" onClick={() => onSelect(e.key)}>
-                {e.hazard === "earthquake"
-                  ? <b title={severity(e.magnitude).label} style={{ color: severity(e.magnitude).color }}>{e.magnitude?.toFixed(1)}</b>
-                  : <Symbol hazard={e.hazard} />}
-                <span>{cleanTitle(e.title)}</span>
-                <time dateTime={e.time}>{ago(e.time, now)}</time>
-              </button>
-            </li>
-          ))}
-        </ol>
+        <div className="head">
+          <Choice label="Events" className="tabs" options={TABS} value={tab} onChange={onTab} />
+          {tab === "strongest" && <span className="right">Past {period}</span>}
+        </div>
+        {tab === "strongest" ? (
+          <>
+            {!notable && <p className="hint">Loading…</p>}
+            {notable?.length === 0 && <p className="hint">No active storms or earthquakes in this period.</p>}
+            <ol>
+              {notable?.map((e) => (
+                <li key={e.key}>
+                  <button className="row" onClick={() => onSelect(e.key)}>
+                    {e.hazard === "earthquake"
+                      ? <b title={severity(e.magnitude).label} style={{ color: severity(e.magnitude).color }}>{e.magnitude?.toFixed(1)}</b>
+                      : <Symbol hazard={e.hazard} />}
+                    <span>{cleanTitle(e.title)}</span>
+                    <time dateTime={e.time}>{ago(e.time, now)}</time>
+                  </button>
+                </li>
+              ))}
+            </ol>
+          </>
+        ) : (
+          <>
+            {changes.length === 0 && <p className="hint">No revisions caught yet.</p>}
+            <ol>
+              {changes.slice(0, 4).map((v) => (
+                <li key={v.id}>
+                  <button className="row" onClick={() => onSelect(`${v.source}/${v.source_id}`)}>
+                    <Symbol hazard={v.hazard} color={v.hazard === "earthquake" ? severity(v.magnitude).color : undefined} />
+                    <span className="revision"><span>{cleanTitle(v.title)}</span>{v.changes[0] && <small><ChangeText change={v.changes[0]} /></small>}</span>
+                    <time dateTime={v.observed_at}>{ago(v.observed_at, now)}</time>
+                  </button>
+                </li>
+              ))}
+            </ol>
+          </>
+        )}
       </section>
-      <section>
-        <h2>Revised reports</h2>
-        <p className="hint">Agencies overwrite these. Every version is kept here.</p>
-        {changes.length === 0 && <p className="hint">No revisions caught yet.</p>}
-        <ol>
-          {changes.slice(0, 3).map((v) => (
-            <li key={v.id}>
-              <button className="row" onClick={() => onSelect(`${v.source}/${v.source_id}`)}>
-                <Symbol hazard={v.hazard} color={v.hazard === "earthquake" ? severity(v.magnitude).color : undefined} />
-                <span>{v.changes[0] && <ChangeText change={v.changes[0]} />}<small>{cleanTitle(v.title)}</small></span>
-                <time dateTime={v.observed_at}>{ago(v.observed_at, now)}</time>
-              </button>
-            </li>
-          ))}
-        </ol>
-      </section>
+      <Features onAurora={onAurora} onSignals={onSignals} onReplay={onReplay} />
     </>
+  );
+}
+
+/** Where a magnitude falls on the scale, in the same colors as the globe. */
+function MagnitudeScale({ magnitude }: { magnitude: number }) {
+  const at = (m: number) => `${(Math.min(9, Math.max(0, m)) / 9) * 100}%`;
+  return (
+    <div className="magnitudes" aria-hidden="true">
+      {SEVERITY.map((s, i) => {
+        const [from, to] = [Math.max(0, s.from), SEVERITY[i + 1]?.from ?? 9];
+        return <i key={s.from} style={{ left: at(from), width: `calc(${((to - from) / 9) * 100}% - 2px)`, background: s.color, opacity: s === severity(magnitude) ? 1 : 0.3 }} />;
+      })}
+      <b style={{ left: at(magnitude) }} />
+      {SEVERITY.slice(1).map((s) => <span key={s.from} style={{ left: at(s.from) }}>{s.from}</span>)}
+    </div>
   );
 }
 
@@ -83,16 +112,16 @@ export function Detail({ detail, loading, now, onClose }: DetailProps) {
           {size && (latest.hazard === "earthquake"
             ? <p className="headline" style={{ color: severity(latest.magnitude).color }}>{size}<small>{severity(latest.magnitude).label}</small></p>
             : <p className="headline">{size}</p>)}
-          <dl>
-            {latest.depth_km !== null && <><dt>Depth</dt><dd>{latest.depth_km.toFixed(1)} km</dd></>}
-            <dt>Began</dt><dd>{dateTime(latest.occurred_at)}</dd>
-            {latest.hazard !== "earthquake" && <><dt>Last activity</dt><dd>{dateTime(latest.last_activity_at)}</dd></>}
-            {latest.alert_level && <><dt>{latest.source === "usgs" ? "Impact alert" : "Alert level"}</dt><dd className="cap">{latest.alert_level}</dd></>}
-            <dt>Source</dt>
-            <dd>{SOURCES[latest.source]}{latest.source !== "usgs" && `, from ${latest.origin.replaceAll(",", ", ")}`}
-              {detail.url && <><br /><a href={detail.url} target="_blank" rel="noreferrer">Original report</a></>}</dd>
-          </dl>
-          <h3>How the report changed</h3>
+          {latest.hazard === "earthquake" && latest.magnitude !== null && <MagnitudeScale magnitude={latest.magnitude} />}
+          <Stats items={[
+            ["Began", ago(latest.occurred_at, now), dateTime(latest.occurred_at)],
+            latest.depth_km !== null && ["Depth", `${latest.depth_km.toFixed(1)} km`],
+            latest.hazard !== "earthquake" && ["Last activity", ago(latest.last_activity_at, now), dateTime(latest.last_activity_at)],
+            latest.alert_level && [latest.source === "usgs" ? "Impact alert" : "Alert level", <span key="alert" className="cap">{latest.alert_level}</span>],
+            ["Source", detail.url ? <a key="url" href={detail.url} target="_blank" rel="noreferrer">{SOURCES[latest.source]}</a> : SOURCES[latest.source],
+              latest.source !== "usgs" && `From ${latest.origin.replaceAll(",", ", ")}`],
+          ]} />
+          <Head title="How the report changed" right={detail.versions.length === 1 && "No revisions yet"} />
           <ol className="ledger">
             {detail.versions.map((v, i) => (
               <li key={v.id}>
@@ -104,7 +133,6 @@ export function Detail({ detail, loading, now, onClose }: DetailProps) {
               </li>
             ))}
           </ol>
-          {detail.versions.length === 1 && <p className="hint">No revisions since.</p>}
         </>
       )}
     </section>
