@@ -65,6 +65,14 @@ python -m venv .venv
 
 Zooming out from Earth opens the solar system, drawn with Three.js. Planets are in their real directions from the Sun, but distances are squeezed so that Mercury and Neptune fit in one view. Eruptions head the way NASA measured. Their position is an estimate timed to NASA's predicted arrival, because nothing tracks them for most of the trip.
 
+## Scorecard
+
+`/scorecard` checks NASA's forecasts of solar eruptions reaching Earth against what happened, back to January 2023. The rules are in `hazard/scorecard.py`, which has no database or network code, and the page explains them too. The `donki_archive` feed downloads the past forecasts on first start and again each week, because NASA sometimes links an arrival to its eruption much later. It needs your own `NASA_API_KEY`: the shared demo key allows too few requests.
+
+## Mars
+
+Every two hours the poller asks NASA for both rovers' photos, position and route (`hazard/mars.py`). Only the latest good copy is kept, in the `snapshots` table, so an outage at NASA never empties the page. Browsers load the photos straight from NASA. The globe uses the Solar System Scope map with its colors toned down, and every planet is turned to its real tilt and time of day.
+
 ## Quirks in the data
 
 - **EONET start times are 5 hours early** for the events it takes from GDACS: 91 of 91 wildfires compared, and 18 of 19 floods. Times are saved exactly as sent, and the API corrects them for display.

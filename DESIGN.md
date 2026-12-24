@@ -127,9 +127,12 @@ Monitoring with Prometheus and Grafana follows once the public parts work.
 - [x] Poll the Earth feeds
 - [x] Poll the solar, asteroid and fireball feeds
 - [x] Show Earth from space, with what is on its way
-- [x] Get a NASA key, and test scoring on two years of past predictions (112 arrivals: half within 7.5 hours of the forecast, and on average the forecast was 5.7 hours early)
+- [x] Get a NASA key, and test scoring on past predictions. (That quick test counted shocks at another spacecraft as arrivals at Earth, so its figures are replaced by the scorecard.)
+- [x] Score NASA's arrival forecasts since 2023 on a public page, next to a simple guess
+- [ ] Score NOAA's geomagnetic forecasts, once enough of our own history has built up
 - [ ] Choose a host
 - [x] Zoom from Earth to the solar system, with eruptions on their way
+- [x] Mars: both rovers in place on a globe, with their latest photos, routes and local time, and eruptions heading there
 - [ ] Place close asteroids in the solar system, using positions from JPL Horizons
 
 ## Later ideas

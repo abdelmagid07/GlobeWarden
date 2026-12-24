@@ -1,6 +1,6 @@
 """Feeds for hazards from beyond Earth: the Sun, asteroids and fireballs."""
 import os
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -57,16 +57,41 @@ def parse_shock(item: dict) -> Report:
         fingerprint=sorted(e["activityID"] for e in item.get("linkedEvents") or []))
 
 
+def _donki_items(client: httpx.Client, kind: str, start: date, end: date) -> list[dict]:
+    # The key goes in a header: a failed request's URL is saved in feed_runs.
+    r = client.get(f"https://api.nasa.gov/DONKI/{kind}",
+                   params={"startDate": str(start), "endDate": str(end)},
+                   headers={"X-Api-Key": os.environ.get("NASA_API_KEY") or "DEMO_KEY"})
+    r.raise_for_status()
+    return r.json() if r.content else []
+
+
 def _donki(kind: str, parse):
     def fetch(client: httpx.Client, now: datetime) -> Batch:
-        # The key goes in a header: a failed request's URL is saved in feed_runs.
-        r = client.get(f"https://api.nasa.gov/DONKI/{kind}",
-                       params={"startDate": str((now - timedelta(days=30)).date()),
-                               "endDate": str((now + timedelta(days=1)).date())},
-                       headers={"X-Api-Key": os.environ.get("NASA_API_KEY") or "DEMO_KEY"})
-        r.raise_for_status()
-        return _parse_all(r.json() if r.content else [], parse)
+        return _parse_all(_donki_items(client, kind, (now - timedelta(days=30)).date(),
+                                       (now + timedelta(days=1)).date()), parse)
     return fetch
+
+
+ARCHIVE_FROM = date(2023, 1, 1)
+ARCHIVE_STEP = timedelta(days=60)  # NASA's limit per request
+
+
+def archive_fetch(client: httpx.Client, now: datetime) -> Batch:
+    """Everything older than the 30 days checked above: past forecasts to score, and
+    arrivals NASA linked to an eruption long after the fact."""
+    if (os.environ.get("NASA_API_KEY") or "DEMO_KEY") == "DEMO_KEY":
+        return Batch([], ["The archive needs your own NASA key"])
+    whole = Batch([], [])
+    start, last = ARCHIVE_FROM, (now - timedelta(days=29)).date()
+    while start <= last:
+        end = min(start + ARCHIVE_STEP - timedelta(days=1), last)
+        for kind, parse in (("CME", parse_cme), ("IPS", parse_shock)):
+            part = _parse_all(_donki_items(client, kind, start, end), parse)
+            whole.reports += part.reports
+            whole.problems += part.problems
+        start += ARCHIVE_STEP
+    return whole
 
 
 # --- NOAA space weather: flares, and how disturbed Earth's magnetic field is ---
@@ -179,6 +204,8 @@ SPACE_FEEDS = [
     # Get a free NASA key: the shared demo key allowed only 10 requests when we checked.
     Feed("donki_cme", "donki", 2 * HOUR, 28 * 24 * HOUR, _donki("CME", parse_cme), cannot_confirm),
     Feed("donki_shock", "donki", 2 * HOUR, 28 * 24 * HOUR, _donki("IPS", parse_shock), cannot_confirm),
+    # No window: being missing from the archive never withdraws anything.
+    Feed("donki_archive", "donki", 7 * 24 * HOUR, timedelta(0), archive_fetch, cannot_confirm),
     Feed("noaa_flares", "noaa", HOUR / 12, 6 * 24 * HOUR,
          _noaa("json/goes/primary/xray-flares-7-day.json", parse_flare), cannot_confirm),
     Feed("noaa_kp", "noaa", HOUR / 4, 6 * 24 * HOUR,

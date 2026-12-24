@@ -7,6 +7,8 @@ import {
   type Eruption, type EventCollection, type EventDetail, type Hazard, type SourceStatus, type Space, type Version,
 } from "@/lib/hazards";
 import type { View } from "@/lib/earth";
+import type { Mars, Rover } from "@/lib/mars";
+import type { Scorecard } from "@/lib/scorecard";
 import type { Focus } from "./Globe";
 import { Detail, Lists } from "./Panels";
 import type { EarthView } from "./SolarSystem";
@@ -18,6 +20,7 @@ const SolarSystem = dynamic(() => import("./SolarSystem"), { ssr: false });
 const SolarPanel = dynamic(() => import("./SolarPanel"), { ssr: false });
 const PLAY_SECONDS = 14;
 const NONE: Eruption[] = [];
+const NO_ROVERS: Rover[] = [];
 const PERIODS = [[1, "24 hours"], [7, "7 days"], [30, "30 days"]] as const;
 const VIEWS: [View, string, string][] = [
   ["live", "Live", "Day and night where they are right now"],
@@ -42,6 +45,8 @@ export default function App() {
   const [place, setPlace] = useState<"earth" | "solar" | "leaving">("earth");
   const [target, setTarget] = useState<string | null>(null);
   const [eruptions, setEruptions] = useState<Eruption[] | null>(null);
+  const [card, setCard] = useState<Scorecard | null>(null);
+  const [mars, setMars] = useState<Mars | null>(null);
   const [mounted, setMounted] = useState(false);
   const [trip, setTrip] = useState(0); // a new trip starts the solar system afresh, even mid-fade
   const looking = useRef<EarthView>({ lng: 0, lat: 18, pixels: 300 });
@@ -71,6 +76,9 @@ export default function App() {
     const load = () => getJson<Eruption[]>("/api/eruptions", controller.signal).then(setEruptions)
       .catch(() => { if (!controller.signal.aborted) setEruptions((e) => e ?? []); });
     load();
+    getJson<Mars>("/api/mars", controller.signal).then(setMars).catch(() => {});
+    // Only adds a line about past forecasts, so the page works without it.
+    getJson<Scorecard>("/api/scorecard", controller.signal).then(setCard).catch(() => {});
     const timer = setInterval(load, 300_000);
     return () => { controller.abort(); clearInterval(timer); };
   }, [mounted]);
@@ -141,6 +149,10 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [close]);
 
+  // On phones the whole panel scrolls, so start each new view at its top.
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => { panel.current?.scrollTo(0, 0); }, [selected, target, place]);
+
   const counts = useMemo(() => {
     const total = Object.fromEntries(ALL_HAZARDS.map((h) => [h, 0])) as Record<Hazard, number>;
     for (const f of events?.features ?? []) total[f.properties.hazard]++;
@@ -180,20 +192,20 @@ export default function App() {
         </div>
         {mounted && (
           <div className={place === "earth" ? "view over gone" : "view over"}>
-            <SolarSystem key={trip} eruptions={eruptions ?? NONE} target={target} leaving={place === "leaving"} clock={clock}
+            <SolarSystem key={trip} eruptions={eruptions ?? NONE} rovers={mars?.rovers ?? NO_ROVERS} target={target} leaving={place === "leaving"} clock={clock}
               earthView={() => looking.current} onSelect={setTarget} onZoomIn={goEarth} onEarth={arrived} />
           </div>
         )}
       </div>
 
-      <aside>
+      <aside ref={panel}>
         <header>
           <h1>Heliowatch</h1>
           <p>Hazards on Earth, and heading for it</p>
         </header>
         <div className="scroll" key={selected ?? target ?? place}>
           {place === "solar"
-            ? <SolarPanel target={target} eruptions={eruptions} space={space} now={ahead ?? now} onSelect={setTarget} onEarth={goEarth} />
+            ? <SolarPanel target={target} eruptions={eruptions} space={space} card={card} mars={mars} now={ahead ?? now} onSelect={setTarget} onEarth={goEarth} />
             : selected
             ? <Detail loading={!current} detail={current?.data ?? null} now={now} onClose={close} />
             : <Lists notable={notable} changes={changes} space={space} now={now} onSelect={setSelected} onEruption={goSolar}
@@ -235,7 +247,7 @@ export default function App() {
         <ol className="scale" aria-label="Earthquake colors by magnitude">
           {SEVERITY.map((q, i) => (
             <li key={q.from} title={q.label} style={{ borderColor: q.color }}>
-              {i === 0 ? "M <2.5" : `${q.from}${i === SEVERITY.length - 1 ? "+" : ""}`}
+              {i === 0 ? "<2.5" : `${q.from}${i === SEVERITY.length - 1 ? "+" : ""}`}
               <span className="sr-only">: {q.label}</span>
             </li>
           ))}

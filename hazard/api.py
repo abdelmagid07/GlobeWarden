@@ -13,6 +13,8 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool, PoolTimeout
 
 from hazard.feeds import FEEDS
+from hazard.mars import MARS_FEEDS
+from hazard.scorecard import score, standing_forecast
 from hazard.space import SPACE_FEEDS, best_analysis
 
 EARTH = ["earthquake", "wildfire", "storm", "flood", "iceberg"]
@@ -72,22 +74,52 @@ def official_url(source: str, raw: dict[str, Any]) -> str | None:
     return url if url and url.startswith(("https://", "http://")) else None
 
 
+# Only the fields scoring needs: the full reports run to tens of megabytes.
+FORECASTS = """
+SELECT o.raw->>'startTime' AS "startTime", o.raw->>'link' AS link, o.raw->'linkedEvents' AS linked, (
+    SELECT jsonb_agg(jsonb_build_object(
+        'link', r->'link', 'modelCompletionTime', r->'modelCompletionTime',
+        'estimatedShockArrivalTime', r->'estimatedShockArrivalTime', 'isEarthGB', r->'isEarthGB'))
+    FROM jsonb_path_query(o.raw, '$.cmeAnalyses[*].enlilList[*] ? (@.modelCompletionTime != null)') r
+) AS runs
+FROM events e JOIN observations o ON o.id = e.latest_observation_id
+WHERE e.listing = 'listed' AND e.hazard = 'solar_eruption'
+"""
+SHOCKS = """
+SELECT o.source_id AS "activityID", o.raw->>'location' AS location, o.raw->>'eventTime' AS "eventTime"
+FROM events e JOIN observations o ON o.id = e.latest_observation_id
+WHERE e.listing = 'listed' AND e.hazard = 'solar_shock'
+"""
+SCORE_FOR = timedelta(minutes=10)  # how long one calculation is reused
+
+
 def earth_arrivals(eruptions: list[dict], after: datetime | None) -> list[dict]:
     """NASA's current prediction for each eruption due at Earth, optionally only future ones."""
     arrivals = []
     for e in eruptions:
-        best = best_analysis(e["raw"])
-        runs = [r for r in best.get("enlilList") or [] if r.get("estimatedShockArrivalTime")]
-        if not runs:
-            continue
-        run = max(runs, key=lambda r: r["modelCompletionTime"])
-        at = datetime.fromisoformat(run["estimatedShockArrivalTime"])
-        if after is None or at > after:
+        # The same rule the scorecard uses, so the countdown is the forecast we later score.
+        forecast = standing_forecast(e["raw"])
+        if forecast and (after is None or forecast["due"] > after):
             arrivals.append({
-                "source_id": e["source_id"], "left_sun": e["time"], "arrives": at,
-                "speed": best.get("speed"), "glancing": bool(run.get("isEarthGB")),
+                "source_id": e["source_id"], "left_sun": e["time"], "arrives": forecast["due"],
+                "speed": best_analysis(e["raw"]).get("speed"), "glancing": forecast["glancing"],
                 "url": e["raw"].get("link")})
     return sorted(arrivals, key=lambda a: a["arrives"])
+
+
+def mars_arrivals(eruptions: list[dict], now: datetime) -> list[dict]:
+    """Eruptions NASA's latest simulations expect at Mars."""
+    due = {}
+    for e in eruptions:
+        runs = [r for a in e["raw"].get("cmeAnalyses") or [] for r in a.get("enlilList") or []
+                if r.get("modelCompletionTime")]
+        last = max(runs, key=lambda r: datetime.fromisoformat(r["modelCompletionTime"]), default={})
+        for hit in last.get("impactList") or []:
+            if hit["location"] == "Mars" and (at := datetime.fromisoformat(hit["arrivalTime"])) > now:
+                # One simulation can follow several eruptions, but they arrive as one.
+                due[last.get("link") or e["source_id"]] = {
+                    "source_id": e["source_id"], "arrives": at, "glancing": bool(hit.get("isGlancingBlow"))}
+    return sorted(due.values(), key=lambda a: a["arrives"])
 
 
 def create_app(database_url: str | None = None) -> FastAPI:
@@ -218,6 +250,37 @@ def create_app(database_url: str | None = None) -> FastAPI:
                 "arrives": hit and hit["arrives"], "glancing": bool(hit and hit["glancing"]),
                 "url": r["raw"].get("link")})
         return found
+
+    @app.get("/api/mars")
+    def mars(response: Response) -> dict:
+        """Both rovers' latest photos and positions, and eruptions on their way to Mars."""
+        response.headers["Cache-Control"] = "public, max-age=300"
+        now = datetime.now(UTC)
+        with pool.connection() as conn:
+            rovers = conn.execute("SELECT name, data, checked_at FROM snapshots WHERE name = ANY(%s)"
+                                  " ORDER BY name DESC", [[f.name for f in MARS_FEEDS]]).fetchall()
+            eruptions = conn.execute(
+                "SELECT o.source_id, o.raw FROM events e JOIN observations o ON o.id = e.latest_observation_id"
+                " WHERE e.listing = 'listed' AND e.hazard = 'solar_eruption' AND e.occurred_at > %s",
+                [now - timedelta(days=14)]).fetchall()
+        return {"rovers": [{"name": r["name"].capitalize(), "checked_at": r["checked_at"], **r["data"]} for r in rovers],
+                "arrivals": mars_arrivals(eruptions, now)}
+
+    saved: dict[str, Any] = {}
+
+    @app.get("/api/scorecard")
+    def scorecard(response: Response) -> dict:
+        """How NASA's past forecasts of arrivals at Earth turned out."""
+        response.headers["Cache-Control"] = "public, max-age=600"
+        now = datetime.now(UTC)
+        if not saved or now - saved["at"] > SCORE_FOR:
+            with pool.connection() as conn:
+                cmes = [{"startTime": r["startTime"], "link": r["link"], "linkedEvents": r["linked"],
+                         "cmeAnalyses": [{"enlilList": r["runs"]}]} for r in conn.execute(FORECASTS)]
+                shocks = conn.execute(SHOCKS).fetchall()
+            # Replaced in one step, so a request never sees half of it.
+            saved.update(at=now, card=score(cmes, shocks, now))
+        return saved["card"]
 
     @app.get("/api/status")
     def status() -> list[dict]:

@@ -1,5 +1,5 @@
-import { Body, GeoMoon, HelioVector, SiderealTime } from "astronomy-engine";
-import { Quaternion, Vector3 } from "three";
+import { Body, GeoMoon, HelioVector, RotationAxis, SiderealTime } from "astronomy-engine";
+import { Matrix4, Quaternion, Vector3 } from "three";
 import type { Eruption } from "./hazards";
 
 // Coordinates: the Sun is at the center, y points to the north of the planets' plane,
@@ -46,10 +46,24 @@ export const orbit = (world: World, time: Date, steps = 256) =>
 export const earthTurn = (time: Date) =>
   fromEquator.clone().multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), SiderealTime(time) * 15 * RAD));
 
+/** Turns a planet to its real tilt, and to the side it is showing at this moment. */
+export function planetTurn(body: Body, time: Date): Quaternion {
+  const axis = RotationAxis(body, time);
+  const [ra, spin] = [axis.ra * 15 * RAD, axis.spin * RAD];
+  const north = convert(axis.north).normalize();
+  // Spin is counted from where the planet's equator rises through Earth's.
+  const rising = convert({ x: -Math.sin(ra), y: Math.cos(ra), z: 0 });
+  const zero = rising.applyAxisAngle(north, spin).normalize();
+  return new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(zero, north, zero.clone().cross(north)));
+}
+
+/** A point on a planet's surface, before the planet is turned. */
+export const onSurface = (lng: number, lat: number) =>
+  new Vector3(Math.cos(lat * RAD) * Math.cos(lng * RAD), Math.sin(lat * RAD), -Math.cos(lat * RAD) * Math.sin(lng * RAD));
+
 /** The direction from Earth's center out through a point on its surface. */
 export const above = (lng: number, lat: number, time: Date) =>
-  new Vector3(Math.cos(lat * RAD) * Math.cos(lng * RAD), Math.sin(lat * RAD), -Math.cos(lat * RAD) * Math.sin(lng * RAD))
-    .applyQuaternion(earthTurn(time));
+  onSurface(lng, lat).applyQuaternion(earthTurn(time));
 
 /** The Sun's north pole, which leans 7.25° from the planets' plane. */
 const SUN_NORTH = (() => {

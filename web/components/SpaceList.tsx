@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { ago, dateTime, until, type Space } from "@/lib/hazards";
 
 // NOAA's storm scale starts at Kp 5. Below that, people on the ground notice nothing.
@@ -61,6 +62,7 @@ export default function SpaceList({ space, now, onEruption }: Props) {
           </li>
         )}
       </ol>
+      <Link href="/scorecard" className="more">How often are these forecasts right?</Link>
     </section>
   );
 }

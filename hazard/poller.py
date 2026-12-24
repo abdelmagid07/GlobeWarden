@@ -2,13 +2,15 @@
 import logging
 import signal
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import psycopg
+from psycopg.types.json import Jsonb
 
 from hazard.db import connect, migrate
 from hazard.feeds import FEEDS, Feed
+from hazard.mars import MARS_FEEDS, Snapshot
 from hazard.space import SPACE_FEEDS
 from hazard.store import save_reports, withdraw_missing
 
@@ -16,12 +18,21 @@ log = logging.getLogger("poller")
 RETRY_SECONDS = 60
 
 
-def run_once(conn: psycopg.Connection, client: httpx.Client, feed: Feed) -> str:
+def run_once(conn: psycopg.Connection, client: httpx.Client, feed: Feed | Snapshot) -> str:
     """One check of one feed. Returns its status, and always records it."""
     # Saved before fetching and outside any transaction, so a crash can't erase it.
     run_id = conn.execute("INSERT INTO feed_runs (feed, source) VALUES (%s, %s) RETURNING id",
                           [feed.name, feed.source]).fetchone()["id"]
     try:
+        if isinstance(feed, Snapshot):
+            data = feed.fetch(client)
+            with conn.transaction():
+                conn.execute("INSERT INTO snapshots (name, data, checked_at) VALUES (%s, %s, now())"
+                             " ON CONFLICT (name) DO UPDATE SET data = EXCLUDED.data,"
+                             " checked_at = EXCLUDED.checked_at", [feed.name, Jsonb(data)])
+                conn.execute("UPDATE feed_runs SET finished_at = now(), status = 'ok' WHERE id = %s", [run_id])
+            log.info("%s ok", feed.name)
+            return "ok"
         batch = feed.fetch(client, datetime.now(UTC))
         now = datetime.now(UTC)
         counts = save_reports(conn, run_id, feed.source, batch.reports, now)
@@ -46,12 +57,22 @@ def run_once(conn: psycopg.Connection, client: httpx.Client, feed: Feed) -> str:
         return "error"
 
 
-def poll_forever(feed: Feed, stop: threading.Event) -> None:
+def first_wait(conn: psycopg.Connection, feed: Feed | Snapshot) -> float:
+    """Restarting shouldn't repeat a big, rare download. Frequent feeds start at once."""
+    if feed.every < timedelta(days=1):
+        return 0
+    last = conn.execute("SELECT max(finished_at) AS at FROM feed_runs"
+                        " WHERE feed = %s AND status = 'ok'", [feed.name]).fetchone()["at"]
+    return max(0, (last + feed.every - datetime.now(UTC)).total_seconds()) if last else 0
+
+
+def poll_forever(feed: Feed | Snapshot, stop: threading.Event) -> None:
     while not stop.is_set():
         try:
             with connect() as conn, httpx.Client(
                 timeout=60, follow_redirects=True, headers={"User-Agent": "heliowatch/0.1"}
             ) as client:
+                stop.wait(first_wait(conn, feed))
                 failures = 0
                 while not stop.is_set():
                     failures = failures + 1 if run_once(conn, client, feed) == "error" else 0
@@ -73,7 +94,7 @@ def main() -> None:
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())
     threads = [threading.Thread(target=poll_forever, args=(f, stop), name=f.name)
-               for f in FEEDS + SPACE_FEEDS]
+               for f in FEEDS + SPACE_FEEDS + MARS_FEEDS]
     for t in threads:
         t.start()
     for t in threads:
