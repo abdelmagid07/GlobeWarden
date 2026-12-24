@@ -1,0 +1,52 @@
+# Natural hazard globe
+
+A live 3D map of storms, floods, wildfires and earthquakes that remembers every version of every report. See [DESIGN.md](DESIGN.md) for the full plan.
+
+**Status:** the pollers and history database work. The globe comes next.
+
+## Run it
+
+You need Docker.
+
+```sh
+cp .env.example .env          # then set a password in .env
+docker compose up -d --build
+docker compose logs -f poller
+```
+
+Open a database prompt with `docker compose exec db psql -U hazard`.
+
+`docker compose down` stops everything and keeps the data. Adding `-v` **deletes the collected history**, which can't be downloaded again.
+
+## Test it
+
+The tests need the database running, and Python 3.13. They use their own temporary databases.
+
+```sh
+python -m venv .venv
+.venv/Scripts/python -m pip install -r requirements-dev.txt   # .venv/bin/python on Mac or Linux
+.venv/Scripts/python -m pytest
+```
+
+## How it works
+
+| File | Job |
+| --- | --- |
+| [hazard/feeds.py](hazard/feeds.py) | Fetches each feed and converts it to one common shape |
+| [hazard/store.py](hazard/store.py) | Decides what is new, changed or withdrawn |
+| [hazard/poller.py](hazard/poller.py) | Runs one thread per feed and records every check |
+| [migrations/](migrations/) | Database tables |
+
+| Feed | Checked every | Covers |
+| --- | --- | --- |
+| `usgs_day` | 1 minute | Earthquakes from the past day |
+| `usgs_month` | 1 hour | Late corrections to the past month's earthquakes |
+| `eonet` | 15 minutes | Storms, wildfires, icebergs |
+| `gdacs` | 15 minutes | Floods |
+
+## Quirks in the data
+
+- **EONET start times are 5 hours early** for the events it takes from GDACS: 91 of 91 wildfires compared, and 18 of 19 floods. Times are saved exactly as sent, so correct for this when displaying wildfires.
+- **EONET withdrawals can't be detected.** It answers a lookup for a missing event with a server error, so the poller never claims an EONET report was withdrawn.
+- **USGS earthquakes can change ID.** `events.source_id` is the first ID we saw, and `aliases` holds all the current ones.
+- **USGS includes quarry blasts and explosions.** They are saved as `other_seismic`.

@@ -1,0 +1,79 @@
+"""Checks every feed on its own timer, one thread per feed."""
+import logging
+import signal
+import threading
+from datetime import UTC, datetime
+
+import httpx
+import psycopg
+
+from hazard.db import connect, migrate
+from hazard.feeds import FEEDS, Feed
+from hazard.store import save_reports, withdraw_missing
+
+log = logging.getLogger("poller")
+RETRY_SECONDS = 60
+
+
+def run_once(conn: psycopg.Connection, client: httpx.Client, feed: Feed) -> str:
+    """One check of one feed. Returns its status, and always records it."""
+    # Saved before fetching and outside any transaction, so a crash can't erase it.
+    run_id = conn.execute("INSERT INTO feed_runs (feed, source) VALUES (%s, %s) RETURNING id",
+                          [feed.name, feed.source]).fetchone()["id"]
+    try:
+        batch = feed.fetch(client, datetime.now(UTC))
+        now = datetime.now(UTC)
+        counts = save_reports(conn, run_id, feed.source, batch.reports, now)
+        batch.problems += counts.problems
+        if not batch.problems:
+            counts.withdrawn += withdraw_missing(
+                conn, run_id, feed.source, batch.reports, feed.window, now,
+                lambda source_id: feed.lookup(client, source_id))
+        status = "incomplete" if batch.problems else "ok"
+        conn.execute(
+            "UPDATE feed_runs SET finished_at = now(), status = %s, reports_seen = %s,"
+            " added = %s, changed = %s, withdrawn = %s, note = %s WHERE id = %s",
+            [status, len(batch.reports), counts.added, counts.changed, counts.withdrawn,
+             "; ".join(batch.problems)[:2000] or None, run_id])
+        log.info("%s %s: %d seen, %d new, %d changed, %d withdrawn", feed.name, status,
+                 len(batch.reports), counts.added, counts.changed, counts.withdrawn)
+        return status
+    except Exception as e:  # any failure is recorded, and the next check still happens
+        log.warning("%s failed: %r", feed.name, e)
+        conn.execute("UPDATE feed_runs SET finished_at = now(), status = 'error', note = %s"
+                     " WHERE id = %s", [repr(e)[:2000], run_id])
+        return "error"
+
+
+def poll_forever(feed: Feed, stop: threading.Event) -> None:
+    while not stop.is_set():
+        try:
+            with connect() as conn, httpx.Client(
+                timeout=60, follow_redirects=True, headers={"User-Agent": "hazard-globe/0.1"}
+            ) as client:
+                while not stop.is_set():
+                    status = run_once(conn, client, feed)
+                    wait = feed.every.total_seconds()
+                    stop.wait(min(wait, RETRY_SECONDS) if status == "error" else wait)
+        except psycopg.Error as e:  # can't record this one: the database itself is down
+            log.error("%s lost the database: %r", feed.name, e)
+            stop.wait(5)
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    with connect() as conn:
+        migrate(conn)
+    stop = threading.Event()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda *_: stop.set())
+    threads = [threading.Thread(target=poll_forever, args=(f, stop), name=f.name) for f in FEEDS]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+
+if __name__ == "__main__":
+    main()

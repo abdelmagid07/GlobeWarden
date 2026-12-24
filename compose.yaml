@@ -1,0 +1,24 @@
+name: hazard-globe
+services:
+  db:
+    image: postgis/postgis:17-3.5
+    environment:
+      POSTGRES_USER: hazard
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env first}
+      POSTGRES_DB: hazard
+    ports: ["127.0.0.1:5432:5432"] # reachable from this computer only
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "hazard"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+  poller:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://hazard:${POSTGRES_PASSWORD}@db:5432/hazard
+    depends_on:
+      db: { condition: service_healthy }
+    restart: unless-stopped
+volumes:
+  db:
