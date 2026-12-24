@@ -3,6 +3,8 @@ import logging
 import signal
 import threading
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from tempfile import gettempdir
 
 import httpx
 import psycopg
@@ -20,6 +22,7 @@ from hazard.store import save_reports, withdraw_missing
 
 log = logging.getLogger("poller")
 RETRY_SECONDS = 60
+ALIVE = Path(gettempdir()) / "alive"  # touched after every check, so a server can tell this still works
 
 
 def run_once(conn: psycopg.Connection, client: httpx.Client, feed: Feed | Snapshot) -> str:
@@ -85,6 +88,7 @@ def poll_forever(feed: Feed | Snapshot, stop: threading.Event) -> None:
                 failures = 0
                 while not stop.is_set():
                     failures = failures + 1 if run_once(conn, client, feed) == "error" else 0
+                    ALIVE.touch()
                     wait = feed.every.total_seconds()
                     if failures:  # retry after 1 minute, then 2, 4, 8... up to the usual wait
                         wait = min(wait, RETRY_SECONDS * 2 ** min(failures - 1, 10))

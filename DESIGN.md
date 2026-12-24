@@ -67,6 +67,8 @@ flowchart TD
 
 The pollers and API run in Python with FastAPI. Storage is Postgres with PostGIS. The front end is Next.js, with MapLibre for Earth, WebGL for the sky and Three.js for the solar system.
 
+The website runs on Vercel, and the rest on one small AWS server behind CloudFront, described in Terraform. Containers on a managed service, with a managed database, would survive losing a server but cost several times more. That isn't worth it for one person's project that may be up for only days at a time. See [deploy/README.md](deploy/README.md).
+
 ### Data model
 
 | Table | Holds | Key rule |
@@ -139,7 +141,8 @@ Monitoring with Prometheus and Grafana follows once the public parts work.
 - [x] Get a NASA key, and test scoring on past predictions. (That quick test counted shocks at another spacecraft as arrivals at Earth, so its figures are replaced by the scorecard.)
 - [x] Score NASA's arrival forecasts since 2023 on a public page, next to a simple guess
 - [ ] Score NOAA's geomagnetic forecasts, once enough of our own history has built up
-- [ ] Choose a host
+- [x] Choose a host, and script putting it online and taking it down
+- [ ] Deploy to AWS and Vercel
 - [x] Go from Earth to the solar system, with eruptions on their way
 - [x] Mars: both rovers in place on a globe, with their latest photos, routes and local time, and eruptions heading there
 - [x] Aurora tonight: NOAA's live map on the globe, and the chances for a city over the next nights

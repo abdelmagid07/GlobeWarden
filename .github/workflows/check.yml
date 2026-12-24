@@ -1,0 +1,60 @@
+name: Check and deploy
+on:
+  push: { branches: [main] }
+  pull_request:
+
+permissions: { contents: read }
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: imresamu/postgis:17-3.5
+        env: { POSTGRES_USER: hazard, POSTGRES_PASSWORD: test, POSTGRES_DB: hazard }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -h 127.0.0.1 -U hazard" --health-interval 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.13", cache: pip, cache-dependency-path: requirements*.txt }
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest
+        env: { TEST_DATABASE_URL: "postgresql://hazard:test@127.0.0.1:5432" }
+
+  web:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: web } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+  # Skipped until the server exists and its details are set as repository variables.
+  deploy:
+    needs: [server, web]
+    if: github.event_name == 'push' && vars.AWS_SERVER != ''
+    runs-on: ubuntu-latest
+    permissions: { id-token: write }
+    concurrency: { group: deploy }
+    env: { SERVER: "${{ vars.AWS_SERVER }}" }
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Update the server
+        run: |
+          id=$(aws ssm send-command --document-name heliowatch-deploy --instance-ids "$SERVER" \
+            --parameters "commit=$GITHUB_SHA" --query Command.CommandId --output text)
+          status=Pending
+          while [[ "$status" =~ ^(Pending|InProgress|Delayed)$ ]]; do
+            sleep 10
+            status=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$SERVER" --query Status --output text)
+          done
+          aws ssm get-command-invocation --command-id "$id" --instance-id "$SERVER" \
+            --query '[StandardOutputContent, StandardErrorContent]' --output text
+          [[ "$status" == Success ]]

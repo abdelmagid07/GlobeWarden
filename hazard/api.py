@@ -111,9 +111,10 @@ def mars_arrivals(eruptions: list[dict], now: datetime) -> list[dict]:
 def create_app(database_url: str | None = None) -> FastAPI:
     pool = ConnectionPool(
         database_url or os.environ["DATABASE_URL"], min_size=1, max_size=8, timeout=5, open=False,
-        # Every session is read-only, so no bug here can alter the history.
+        # Every session is read-only, so no bug here can alter the history. JIT is off because Postgres
+        # overestimates the scorecard's query and spends longer compiling it than running it.
         kwargs={"row_factory": dict_row, "options": "-c default_transaction_read_only=on"
-                                                    " -c statement_timeout=5000"})
+                                                    " -c statement_timeout=5000 -c jit=off"})
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):

@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Runs once, when the server first starts. Follow along with: sudo tail -f /var/log/cloud-init-output.log
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive HOME=/root
+
+# 2 GB of memory is enough to run this, but tight while building it.
+fallocate -l 2G /swapfile
+chmod 600 /swapfile
+mkswap /swapfile
+swapon /swapfile
+echo "/swapfile none swap sw 0 0" >> /etc/fstab
+
+# A new server may still be busy updating itself, so wait for it.
+apt-get -o DPkg::Lock::Timeout=300 update
+apt-get -o DPkg::Lock::Timeout=300 install -y docker.io docker-buildx docker-compose-v2 git cron
+snap wait system seed.loaded
+snap install aws-cli --classic
+export PATH="$PATH:/snap/bin"
+
+git clone --branch main "${repo}" /opt/heliowatch
+cd /opt/heliowatch
+
+# The NASA key is kept in Parameter Store, so it never appears in this script or in Terraform's files.
+nasa="$(aws ssm get-parameter --region "${region}" --name /heliowatch/nasa-api-key --with-decryption \
+  --query Parameter.Value --output text || echo DEMO_KEY)"
+umask 077
+cat > .env <<EOF
+COMPOSE_FILE=compose.yaml:deploy/compose.server.yaml
+POSTGRES_PASSWORD=$(openssl rand -hex 24)
+NASA_API_KEY=$nasa
+BACKUP_BUCKET=${bucket}
+EOF
+umask 022
+
+mkdir -p backups
+aws s3 cp --only-show-errors "s3://${bucket}/history.dump" backups/history.dump
+bash deploy/restore.sh backups/history.dump # starts everything once the history is in
+
+cat > /etc/cron.d/heliowatch <<'EOF'
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin
+15 7 * * * root bash /opt/heliowatch/deploy/backup.sh >> /var/log/heliowatch-backup.log 2>&1
+EOF
+bash deploy/backup.sh # the first one, to prove that backups reach S3
+echo "Heliowatch is running"

@@ -1,0 +1,26 @@
+# What changes when this runs on a server. Used together with compose.yaml; see deploy/README.md.
+x-logs: &logs
+  driver: json-file
+  options: { max-size: 10m, max-file: "3" } # so logs can't fill the disk
+
+services:
+  db:
+    image: imresamu/postgis:17-3.5 # the same software; the usual image has no ARM version
+    ports: !reset []
+    logging: *logs
+  poller:
+    healthcheck: # it touches this file after every check of a feed, and one is checked each minute
+      test: ["CMD-SHELL", "test -n \"$$(find /tmp/alive -mmin -5)\""]
+      interval: 10s
+      start_period: 2m
+      retries: 3
+    logging: *logs
+  api:
+    ports: !override ["${API_PORT:-80}:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/api/status', timeout=5)"]
+      interval: 10s
+      timeout: 8s
+      start_period: 2m
+      retries: 3
+    logging: *logs

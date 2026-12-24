@@ -1,0 +1,3 @@
+# These run on Linux, which can't read Windows line endings in scripts.
+*.sh text eol=lf
+*.tftpl text eol=lf

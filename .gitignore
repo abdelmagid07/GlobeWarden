@@ -7,3 +7,7 @@ node_modules/
 next-env.d.ts
 *.tsbuildinfo
 web/public/maplibre/
+backups/
+.terraform/
+*.tfstate*
+*.tfvars

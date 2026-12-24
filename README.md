@@ -2,7 +2,7 @@
 
 Live hazards on Earth and heading for it: earthquakes, storms, fires, solar eruptions and asteroids. It remembers every version of every report. See [DESIGN.md](DESIGN.md) for the full plan.
 
-**Status:** everything described here works. Putting it online comes next.
+**Status:** everything described here works. [deploy/](deploy/) has the Terraform to put it on AWS and remove it again.
 
 ## Run it
 

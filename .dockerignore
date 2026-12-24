@@ -4,3 +4,6 @@
 tests
 **/__pycache__
 web
+backups
+deploy
+.github
