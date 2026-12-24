@@ -7,6 +7,7 @@
     "prebuild": "node copy-worker.mjs",
     "build": "next build",
     "start": "next start",
+    "test": "node --test tests/*.test.mjs",
     "typecheck": "next typegen && tsc --noEmit"
   },
   "dependencies": {

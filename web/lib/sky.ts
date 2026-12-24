@@ -128,7 +128,8 @@ function program(gl: WebGL2RenderingContext, vertex: string, fragment: string) {
   return { p, at: (name: string) => gl.getUniformLocation(p, name) };
 }
 
-export function createSky(canvas: HTMLCanvasElement, labels: HTMLElement) {
+/** "now" gives the moment to show, which is in the past during a replay. */
+export function createSky(canvas: HTMLCanvasElement, labels: HTMLElement, now: () => number) {
   const gl = canvas.getContext("webgl2", { alpha: false, antialias: false });
   if (!gl) return null; // the globe still works over plain black
   const milkyWay = program(gl, QUAD, MILKY_WAY);
@@ -211,8 +212,8 @@ export function createSky(canvas: HTMLCanvasElement, labels: HTMLElement) {
       canvas.width = Math.round(width * ratio);
       canvas.height = Math.round(height * ratio);
     }
-    const time = new Date();
-    if (time.getTime() - worked > 60_000) locate(time);
+    const time = new Date(now());
+    if (Math.abs(time.getTime() - worked) > 60_000) locate(time);
     const c = camera(view.lng, view.lat, time);
     const scale = scaleFor(width, height);
     const matrix = [...c.right, ...c.up, ...c.forward];

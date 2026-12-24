@@ -3,9 +3,11 @@
 import * as maplibregl from "maplibre-gl";
 import { useEffect, useRef, useState } from "react";
 import {
-  DAY, liveTiles, loadLiveTile, LOCAL_DAY, LOCAL_NIGHT, LOCAL_ZOOM, MAX_ZOOM, NIGHT, openingLongitude, sunFrom, type View,
+  DAY, liveTiles, loadLiveTile, LOCAL_DAY, LOCAL_NIGHT, LOCAL_ZOOM, MAX_ZOOM, NIGHT, openingLongitude, subsolarPoint, sunFrom, type View,
 } from "@/lib/earth";
 import { loadAuroraTile, showOnGlobe, unpack, type AuroraMap, type City } from "@/lib/aurora";
+import { CORNERS, createNight } from "@/lib/night";
+import type { Scene, Storm } from "@/lib/replay";
 import type { EarthView } from "./SolarSystem";
 import { createSky, moonInView, type SkyView } from "@/lib/sky";
 import { cleanTitle, HAZARDS, measure, SEVERITY, type EventCollection, type EventProperties, type Hazard } from "@/lib/hazards";
@@ -22,6 +24,8 @@ type Props = {
   away: boolean;                                // the solar system is showing instead
   looking: { current: EarthView };              // kept up to date with what the globe shows
   onLeave: () => void;                          // the visitor zoomed out past the globe
+  storm: Storm | null;                          // a past storm being replayed
+  scene: Scene | null;                          // and the moment it has reached
 };
 type Expression = maplibregl.ExpressionSpecification;
 
@@ -152,7 +156,7 @@ const drawFocus = () => draw(128, (c) => {
   }
 });
 
-export default function Globe({ events, shown, view, focus, onSelect, aurora, home: place, away, looking, onLeave }: Props) {
+export default function Globe({ events, shown, view, focus, onSelect, aurora, home: place, away, looking, onLeave, storm, scene }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const skyCanvas = useRef<HTMLCanvasElement>(null);
   const skyLabels = useRef<HTMLDivElement>(null);
@@ -162,6 +166,10 @@ export default function Globe({ events, shown, view, focus, onSelect, aurora, ho
   const leave = useRef(onLeave);
   const isAway = useRef(away);
   const home = useRef(2);
+  // The moment the globe shows: now, except in a replay.
+  const replayed = useRef<number | null>(null);
+  const moment = () => replayed.current ?? Date.now();
+  const redrawSky = useRef(() => {});
   const firstView = useRef(view);
   useEffect(() => { select.current = onSelect; leave.current = onLeave; isAway.current = away; }, [onSelect, onLeave, away]);
 
@@ -208,7 +216,7 @@ export default function Globe({ events, shown, view, focus, onSelect, aurora, ho
 
     let sky: ReturnType<typeof createSky> = null;
     try {
-      sky = createSky(skyCanvas.current!, skyLabels.current!);
+      sky = createSky(skyCanvas.current!, skyLabels.current!, moment);
     } catch (e) {
       console.warn("The sky can’t be drawn", e); // the globe still works over black
     }
@@ -222,6 +230,7 @@ export default function Globe({ events, shown, view, focus, onSelect, aurora, ho
       looking.current = { lng: center.lng, lat: center.lat, pixels: (camera * radius) / Math.sqrt((camera + radius) ** 2 - radius ** 2) };
       sky?.draw(view);
     };
+    redrawSky.current = drawSky;
     m.on("move", drawSky);
     m.on("resize", drawSky);
     home.current = startZoom;
@@ -327,14 +336,86 @@ export default function Globe({ events, shown, view, focus, onSelect, aurora, ho
       if (performance.now() - last < 200) return;
       last = performance.now();
       const { lng, lat } = map.getCenter();
-      const sun = sunFrom(lng, lat, Date.now());
+      const sun = sunFrom(lng, lat, moment());
       map.setLight({ anchor: "viewport",
-        position: view === "live" ? [1.5, sun.bearing, sun.distance] : [1.5, 0, view === "day" ? 0 : 180] });
+        position: view === "live" || storm ? [1.5, sun.bearing, sun.distance] : [1.5, 0, view === "day" ? 0 : 180] });
     };
     light();
     map.on("move", light);
     return () => { map.off("move", light); };
-  }, [map, view]);
+  }, [map, view, storm]);
+
+  // A replay lays the night side over the daytime Earth, and redraws it as the storm goes by.
+  const night = useRef<ReturnType<typeof createNight> | null>(null);
+  const nextNight = useRef(0);
+  const following = useRef(true); // keep the night side in view until the visitor moves the globe
+  useEffect(() => {
+    if (!map || !storm) return;
+    const made = night.current = createNight(storm.magnetic, map.getContainer().clientWidth > 760);
+    following.current = true;
+    map.addSource("night-side", { type: "canvas", canvas: made.canvas, coordinates: CORNERS, animate: false });
+    map.addLayer({ id: "night-side", type: "raster", source: "night-side", paint: { "raster-fade-duration": 0 } }, "borders");
+    // Flat maps stop short of the poles, which would leave a hole of daylight at the South Pole.
+    // It is dark there from March to September. The North Pole is light, so it can stay as it is.
+    map.addSource("south-pole", { type: "geojson", data: { type: "Polygon",
+      coordinates: [[...Array.from({ length: 73 }, (_, i) => [i * 5 - 180, -84.9]), [180, -90], [-180, -90], [-180, -84.9]]] } });
+    map.addLayer({ id: "south-pole", type: "fill", source: "south-pole", paint: { "fill-color": "#3c506d", "fill-antialias": false } }, "night-side");
+    // Moving the camera every frame would cancel a drag before it began, so stop at the first touch.
+    const taken = () => { following.current = false; };
+    const surface = map.getCanvasContainer();
+    surface.addEventListener("pointerdown", taken);
+    surface.addEventListener("wheel", taken, { passive: true });
+    surface.addEventListener("keydown", taken);
+    return () => {
+      surface.removeEventListener("pointerdown", taken);
+      surface.removeEventListener("wheel", taken);
+      surface.removeEventListener("keydown", taken);
+      night.current = null;
+      replayed.current = null;
+      if (!map.getStyle()) return; // the whole map is already gone
+      map.removeLayer("night-side");
+      map.removeSource("night-side");
+      map.removeLayer("south-pole");
+      map.removeSource("south-pole");
+      redrawSky.current();
+    };
+  }, [map, storm]);
+
+  const onEarth = scene?.scene === "earth";
+  useEffect(() => { if (onEarth) following.current = true; }, [onEarth]);
+  useEffect(() => {
+    const made = night.current;
+    if (!map || !made || !scene) return;
+    replayed.current = scene.time;
+    // Midnight a little to one side, so the edge of the day shows. The view starts over the
+    // equator, where Australia's night can be seen, then moves north for Europe and America.
+    const north = Math.min(1, Math.max(0, (scene.time - Date.parse(storm!.hit)) / (5 * 3_600_000)));
+    const lat = 36 * north * north * (3 - 2 * north);
+    // The same zoom level shows a bigger globe away from the equator, so keep its size steady.
+    const zoom = home.current + Math.log2(Math.cos((lat * Math.PI) / 180) / Math.cos((18 * Math.PI) / 180));
+    if (following.current && !place) map.jumpTo({ center: [subsolarPoint(scene.time).lng + 180 - 30, lat], zoom });
+    else redrawSky.current();
+    if (scene.scene !== "earth") return;
+    // The globe turns every frame, but the night side changes slowly. Redrawing it takes much
+    // longer, so do that less often, and less often still on a slow device.
+    let gone = false;
+    const show = () => {
+      const source = map.getSource<maplibregl.CanvasSource>("night-side");
+      if (gone || !source) return;
+      const began = performance.now();
+      made.draw(scene.time, scene.kp);
+      source.play(); // pausing again uploads the picture once
+      source.pause();
+      map.triggerRepaint();
+      const done = performance.now();
+      nextNight.current = done + Math.max(40, 5 * (done - began));
+    };
+    const wait = nextNight.current - performance.now();
+    if (wait <= 0) show();
+    const timer = wait > 0 ? setTimeout(show, wait) : undefined; // so the last moment is always drawn
+    if (!made.ready) made.loaded.then(show);
+    return () => { gone = true; clearTimeout(timer); };
+  }, [map, scene, place, storm]);
 
   useEffect(() => {
     if (!map) return;

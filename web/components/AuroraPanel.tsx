@@ -83,7 +83,7 @@ type FinderProps = {
 };
 
 /** While someone types, the box shows their text. Otherwise it always names the chosen city. */
-function Finder({ city, typed, onType, onCity }: FinderProps) {
+export function Finder({ city, typed, onType, onCity }: FinderProps) {
   const [all, setAll] = useState<Awaited<ReturnType<typeof cities>> | null>(null);
   const [at, setAt] = useState(0);
   const [problem, setProblem] = useState<string | null>(null);

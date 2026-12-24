@@ -18,15 +18,16 @@ type ListProps = {
   onEruption: (id: string) => void;
   onAurora: () => void;
   onSignals: () => void;
+  onReplay: () => void;
   period: string;
   now: number;
   onSelect: (key: string) => void;
 };
 
-export function Lists({ notable, changes, space, period, now, onSelect, onEruption, onAurora, onSignals }: ListProps) {
+export function Lists({ notable, changes, space, period, now, onSelect, onEruption, onAurora, onSignals, onReplay }: ListProps) {
   return (
     <>
-      <SpaceList space={space} now={now} onEruption={onEruption} onAurora={onAurora} onSignals={onSignals} />
+      <SpaceList space={space} now={now} onEruption={onEruption} onAurora={onAurora} onSignals={onSignals} onReplay={onReplay} />
       <section>
         <h2>On Earth, past {period}</h2>
         {!notable && <p className="hint">Loading…</p>}

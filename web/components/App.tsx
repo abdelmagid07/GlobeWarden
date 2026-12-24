@@ -12,8 +12,10 @@ import type { View } from "@/lib/earth";
 import type { Mars, Rover } from "@/lib/mars";
 import type { SaturnMoons } from "@/lib/moons";
 import type { Scorecard } from "@/lib/scorecard";
+import { LENGTH, playedAt, sceneAt, STORM, type Storm } from "@/lib/replay";
 import type { Focus } from "./Globe";
 import { Detail, Lists } from "./Panels";
+import ReplayBar from "./ReplayBar";
 import type { EarthView } from "./SolarSystem";
 import Symbol from "./Symbol";
 
@@ -22,8 +24,10 @@ const Globe = dynamic(() => import("./Globe"), { ssr: false });
 const SolarSystem = dynamic(() => import("./SolarSystem"), { ssr: false });
 const SolarPanel = dynamic(() => import("./SolarPanel"), { ssr: false });
 const AuroraPanel = dynamic(() => import("./AuroraPanel"), { ssr: false });
+const ReplayPanel = dynamic(() => import("./ReplayPanel"), { ssr: false });
 const PLAY_SECONDS = 14;
 const NONE: Eruption[] = [];
+const NOTHING: Hazard[] = [];
 const NO_ROVERS: Rover[] = [];
 const SILENCE: Contact[] = [];
 const PERIODS = [[1, "24 hours"], [7, "7 days"], [30, "30 days"]] as const;
@@ -60,6 +64,15 @@ export default function App() {
   const clock = useRef(0);
   const [ahead, setAhead] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
+
+  // The replay of a past storm. "at" is how far through it is, in seconds, or null when it is off.
+  const [storm, setStorm] = useState<Storm | null>(null);
+  const [stormFailed, setStormFailed] = useState(false);
+  const [at, setAt] = useState<number | null>(null);
+  const [rolling, setRolling] = useState(false);
+  const [witness, setWitness] = useState<City | null>(null); // kept in memory only
+  const replaying = at !== null;
+  const scene = useMemo(() => (storm && at !== null ? sceneAt(storm, at) : null), [storm, at]);
 
   const [watching, setWatching] = useState(false); // the aurora view is open
   const [aurora, setAurora] = useState<Aurora | null>(null);
@@ -105,6 +118,45 @@ export default function App() {
     setAhead(null); setPlaying(false); setTarget(null); setPlace((p) => (p === "solar" ? "leaving" : p));
   }, []);
   const arrived = useCallback(() => setPlace("earth"), []);
+
+  const played = useRef(0);
+  const seek = useCallback((to: number) => {
+    played.current = Math.max(0, Math.min(LENGTH, to));
+    setAt(played.current);
+  }, []);
+  const startReplay = useCallback(() => {
+    setWatching(false); setSelected(null); setTarget(null); setAhead(null); setPlaying(false); setWitness(null);
+    setStormFailed(false);
+    seek(0);
+    setRolling(!window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    if (!storm) getJson<Storm>("/replay/may-2024.json").then(setStorm).catch(() => setStormFailed(true));
+  }, [seek, storm]);
+  const endReplay = useCallback(() => {
+    // The solar system fades out as it was. Flying home would swing Earth from May to today on the way.
+    setAt(null); setRolling(false); setTarget(null); setWitness(null); setPlace("earth");
+  }, []);
+  // The storm crosses space, then Earth. Going back in time crosses the other way.
+  const where = scene?.scene;
+  useEffect(() => {
+    if (where === "solar") { setTarget(null); setMounted(true); setTrip((n) => n + 1); setPlace("solar"); }
+    if (where === "earth") { setTarget(null); setPlace((p) => (p === "solar" ? "leaving" : p)); }
+  }, [where]);
+  useEffect(() => { if (scene) clock.current = scene.time; }, [scene]);
+  // Wait while flying between the two, so nothing happens unseen.
+  const flying = place === "leaving";
+  useEffect(() => {
+    if (!rolling || flying || !storm) return;
+    let frame = 0;
+    let last = performance.now();
+    const tick = (t: number) => {
+      seek(played.current + Math.min(0.1, Math.max(0, (t - last) / 1000)));
+      last = t;
+      if (played.current < LENGTH) frame = requestAnimationFrame(tick);
+      else setRolling(false);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [rolling, flying, storm, seek]);
   useEffect(() => {
     if (place !== "earth") return;
     const timer = setTimeout(() => setMounted(false), 700); // once it has faded out
@@ -131,7 +183,7 @@ export default function App() {
     return due.length ? Math.max(...due) + 8 * 3_600_000 : null;
   }, [eruptions, now]);
   useEffect(() => {
-    if (!mounted) return;
+    if (!mounted || replaying) return; // the replay keeps its own time
     if (!playing || !end) {
       if (ahead !== null) return;
       const timer = setInterval(() => { clock.current = Date.now(); }, 1000);
@@ -151,7 +203,7 @@ export default function App() {
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only starting or stopping matters
-  }, [mounted, playing]);
+  }, [mounted, playing, replaying]);
 
   // Refresh every minute. If a refresh fails, keep showing what we already have.
   useEffect(() => {
@@ -190,14 +242,17 @@ export default function App() {
   }, []);
   const close = useCallback(() => setSelected(null), []);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { close(); setTarget(null); setWatching(false); } };
+    const onKey = (e: KeyboardEvent) => { if (e.key !== "Escape") return;
+      if (replaying) endReplay();
+      close(); setTarget(null); setWatching(false);
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [close]);
+  }, [close, replaying, endReplay]);
 
   // On phones the whole panel scrolls, so start each new view at its top.
   const panel = useRef<HTMLElement>(null);
-  useEffect(() => { panel.current?.scrollTo(0, 0); }, [selected, target, place, watching]);
+  useEffect(() => { panel.current?.scrollTo(0, 0); }, [selected, target, place, watching, replaying]);
 
   const counts = useMemo(() => {
     const total = Object.fromEntries(ALL_HAZARDS.map((h) => [h, 0])) as Record<Hazard, number>;
@@ -233,14 +288,14 @@ export default function App() {
     <main>
       <div className="stage">
         <div className={place === "solar" || place === "leaving" ? "view gone" : "view"}>
-          <Globe events={events} shown={shown} view={view} focus={focus} onSelect={pick}
-            aurora={watching ? liveMap(aurora, now) : null} home={watching ? city : null}
-            away={place !== "earth"} looking={looking} onLeave={() => goSolar(null)} />
+          <Globe events={events} shown={replaying ? NOTHING : shown} view={storm && replaying ? "day" : view} focus={focus} onSelect={pick}
+            aurora={watching ? liveMap(aurora, now) : null} home={watching ? city : where === "earth" ? witness : null} storm={replaying ? storm : null} scene={scene}
+            away={place !== "earth"} looking={looking} onLeave={() => { if (!replaying) goSolar(null); }} />
         </div>
         {mounted && (
           <div className={place === "earth" ? "view over gone" : "view over"}>
-            <SolarSystem key={trip} eruptions={eruptions ?? NONE} rovers={mars?.rovers ?? NO_ROVERS} contacts={listening && isLive(signals, now) ? signals!.contacts : SILENCE} saturn={saturn} target={target} leaving={place === "leaving"} clock={clock}
-              earthView={() => looking.current} onSelect={visit} onZoomIn={goEarth} onEarth={arrived} />
+            <SolarSystem key={trip} eruptions={(replaying ? storm?.eruptions : eruptions) ?? NONE} rovers={replaying ? NO_ROVERS : mars?.rovers ?? NO_ROVERS} contacts={listening && isLive(signals, now) ? signals!.contacts : SILENCE} saturn={replaying ? null : saturn} target={replaying ? STORM : target} leaving={place === "leaving"} clock={clock}
+              earthView={() => looking.current} onSelect={(to) => { if (!replaying) visit(to); }} onZoomIn={() => { if (!replaying) goEarth(); }} onEarth={arrived} />
           </div>
         )}
       </div>
@@ -250,26 +305,33 @@ export default function App() {
           <h1>Heliowatch</h1>
           <p>Hazards on Earth, and heading for it</p>
         </header>
-        <div className="scroll" key={selected ?? target ?? (watching ? "aurora" : place)}>
-          {place === "solar"
-            ? <SolarPanel target={target} eruptions={eruptions} space={space} card={card} mars={mars} saturn={saturn} signals={signals} signalsFailed={signalsFailed} now={ahead ?? now} onSelect={visit} onEarth={goEarth} />
+        <div className="scroll" key={replaying ? "replay" : selected ?? target ?? (watching ? "aurora" : place)}>
+          {replaying
+            ? <ReplayPanel storm={storm} scene={scene} failed={stormFailed} city={witness} onClose={endReplay} onJump={(t) => { setRolling(false); seek(playedAt(t)); }}
+                onCity={(c, best) => { setWitness(c); setRolling(false); if (best !== null) seek(playedAt(best)); }} />
+            : place === "solar"
+            ? <SolarPanel target={target} eruptions={eruptions} space={space} card={card} mars={mars} saturn={saturn} signals={signals} signalsFailed={signalsFailed} now={ahead ?? now} onSelect={visit} onEarth={goEarth} onReplay={startReplay} />
             : watching
             ? <AuroraPanel aurora={aurora} failed={auroraFailed} city={city} now={now} onCity={setCity} onClose={() => setWatching(false)} />
             : selected
             ? <Detail loading={!current} detail={current?.data ?? null} now={now} onClose={close} />
-            : <Lists notable={notable} changes={changes} space={space} now={now} onSelect={setSelected} onEruption={goSolar} onAurora={() => { setSelected(null); setWatching(true); }} onSignals={() => goSolar(SIGNALS)}
+            : <Lists notable={notable} changes={changes} space={space} now={now} onSelect={setSelected} onEruption={goSolar} onAurora={() => { setSelected(null); setWatching(true); }} onSignals={() => goSolar(SIGNALS)} onReplay={startReplay}
                 period={PERIODS.find(([value]) => value === days)![1]} />}
         </div>
-        <footer aria-live="polite" title={checks.join("\n")}>
+        {!replaying && <footer aria-live="polite" title={checks.join("\n")}>
           {offline
             ? <p className="late">{events ? "Can’t reach the server. Showing the last data received." : "Can’t reach the server. Trying again every minute."}</p>
             : late.length > 0
               ? late.map((s) => <p key={s.source} className="late">{SOURCES[s.source]} is late: {s.last_success ? `last checked ${ago(s.last_success, now)}` : "not checked yet"}</p>)
               : status.length > 0 && <p>All {status.length} agencies’ feeds are up to date</p>}
-        </footer>
+        </footer>}
       </aside>
 
       <div className="toolbar">
+        {replaying ? scene && (
+          <ReplayBar at={at} time={scene.time} playing={rolling} onSeek={seek}
+            onPlay={() => { if (!rolling && at >= LENGTH) seek(0); setRolling(!rolling); }} />
+        ) : (<>
         <div role="group" aria-label="View" className="places">
           <button aria-pressed={place !== "solar"} onClick={goEarth}>Earth</button>
           <button aria-pressed={place === "solar"} onClick={() => { if (place === "earth") goSolar(null); else setTarget(null); }}>Solar system</button>
@@ -313,6 +375,7 @@ export default function App() {
         </div>
           </>
         )}
+        </>)}
       </div>
     </main>
   );

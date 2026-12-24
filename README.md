@@ -2,7 +2,7 @@
 
 Live hazards on Earth and heading for it: earthquakes, storms, fires, solar eruptions and asteroids. It remembers every version of every report. See [DESIGN.md](DESIGN.md) for the full plan.
 
-**Status:** the pollers, history database, API and globe work. Location search and replay come next.
+**Status:** everything described here works. Putting it online comes next.
 
 ## Run it
 
@@ -31,6 +31,8 @@ python -m venv .venv
 .venv/Scripts/python -m pip install -r requirements-dev.txt   # .venv/bin/python on Mac or Linux
 .venv/Scripts/python -m pytest
 ```
+
+The storm replay runs in the browser, so its logic has its own tests, which need Node 22.18 or later: `cd web && npm test`.
 
 ## How it works
 
@@ -106,6 +108,17 @@ The green glow on the globe is NOAA's live aurora map, refreshed every 10 minute
 The words, such as "slim chance", are our reading of that rule, not NOAA's forecast for the city. Searching happens in a list that ships with the site, so the city is never sent to the server or saved. Like any map, the globe does load NASA images of the area it shows.
 
 Places come from [GeoNames](https://www.geonames.org) (CC BY 4.0), and the magnetic field model is [IGRF-14](https://www.ncei.noaa.gov/products/international-geomagnetic-reference-field).
+
+## The storm of May 2024
+
+The replay follows the strongest solar storm in 20 years from the Sun to Earth, in about 80 seconds. It is history, so its data ships as one file, `web/public/replay/may-2024.json`, built by `scripts/build_replay.py`. Everything on screen is worked out from the position on the timeline (`web/lib/replay.ts`), so it plays, jumps and runs backwards the same way.
+
+What is real and what is estimated:
+
+- **Forecasts** come from [NASA DONKI](https://ccmc.gsfc.nasa.gov/tools/DONKI/). Each appears when its simulation finished, and the one shown is the earliest direct hit NASA then expected, or a glancing one if there was no other. The last, for 12:50 UTC on May 10, was 3 hours 46 minutes early. The scorecard gives the same result, and the script stops if the two ever disagree. NASA may have edited its archive since 2024. The nine eruptions shown are the ones it later linked to the storm.
+- **Clouds** head the way NASA measured, but nothing tracked them on the way. Each is timed to the arrival NASA later linked it to, not to the forecasts, so the picture shows what happened and the words show what was expected.
+- **Activity** is the measured Kp index from [GFZ Potsdam](https://kp.gfz.de) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). It covers 3 hours at a time, so the block in which the storm hit is held back until the shock at 16:36 UTC.
+- **The auroras** are an estimate. How far they reach follows the same rule as the city check above, but the ribbon shapes are made up. People [reported seeing this storm](https://gc.copernicus.org/articles/7/297/2024/) from as low as 30° magnetic latitude, farther than the rule allows, and the city check says so.
 
 ## Quirks in the data
 

@@ -12,6 +12,7 @@ import {
   above, earthTurn, eruptionDirection, eruptionDistance, facing, fromEquator, moonDirection,
   onSurface, orbit, planetTurn, spot, squeeze, WORLDS,
 } from "@/lib/solar";
+import { STORM } from "@/lib/replay";
 
 export type EarthView = { lng: number; lat: number; pixels: number };
 type Props = {
@@ -357,8 +358,12 @@ export default function SolarSystem(props: Props) {
         // Fade away past Mars, where an eruption has thinned out and the estimate means little.
         const strength = au < 0.02 ? 0 : Math.max(0, Math.min(1, (1.9 - au) / 0.5));
         c.group.visible = strength > 0;
-        c.group.scale.setScalar(Math.max(0.01, squeeze(au)));
-        for (const s of c.shells) s.material.uniforms.strength.value = strength * s.userData.share * (chosen ? 1.5 : c.eruption.arrives ? 1.1 : 0.5) * (atMars() ? 0.3 : isSignals(live.current.target) ? 0.35 : 1);
+        // Earth is drawn far larger than life, so in the replay a cloud arrives when it touches the
+        // drawn surface. Otherwise it would seem to hit hours before it did.
+        const middle = earth.position.length();
+        const short = live.current.target === STORM ? (middle - 0.36) / middle : 1;
+        c.group.scale.setScalar(Math.max(0.01, squeeze(au) * short));
+        for (const s of c.shells) s.material.uniforms.strength.value = strength * s.userData.share * (chosen ? 1.5 : c.eruption.arrives ? 1.1 : 0.5) * (atMars() ? 0.3 : isSignals(live.current.target) ? 0.35 : live.current.target === STORM ? 0.42 : 1); // nine at once would add up to a white-out
       }
     };
 
@@ -408,10 +413,10 @@ export default function SolarSystem(props: Props) {
         return { look: earth.position.clone().addScaledVector(path, 0.5), up, from: earth.position.clone().addScaledVector(path, 0.5).addScaledVector(side, back * 0.88).addScaledVector(up, back * 0.47) };
       }
       const cloud = clouds.find((c) => c.eruption.id === target);
-      if (cloud) {
+      if (cloud || target === STORM) {
         // Side on, so the gap left between the eruption and Earth is easy to see.
         const middle = earth.position.clone().multiplyScalar(0.52);
-        const side = across(earth.position).multiplyScalar(cloud.direction.dot(across(earth.position)) > 0 ? 1 : -1);
+        const side = across(earth.position).multiplyScalar(!cloud || cloud.direction.dot(across(earth.position)) > 0 ? 1 : -1);
         return { look: middle, up, from: middle.clone().addScaledVector(side, tall ? 27 : 15).addScaledVector(up, tall ? 16 : 9) };
       }
       const middle = earth.position.clone().multiplyScalar(0.3);
@@ -504,7 +509,7 @@ export default function SolarSystem(props: Props) {
       } else if (!p.leaving && p.target !== target) {
         // An eruption can be asked for before its data has arrived: wait for it.
         const known = p.target === null || WORLDS.some((w) => w.name === p.target) || clouds.some((c) => c.eruption.id === p.target)
-          || roverDots.some((r) => r.rover.name === p.target) || p.target === SIGNALS || onMoon(p.target) || crafts.some((c) => craftTarget(c.contact) === p.target);
+          || roverDots.some((r) => r.rover.name === p.target) || p.target === SIGNALS || p.target === STORM || onMoon(p.target) || crafts.some((c) => craftTarget(c.contact) === p.target);
         if (known) {
           fly(shotFor(p.target), target === undefined ? 3400 : 2000);
           target = p.target;

@@ -22,6 +22,7 @@ type Props = {
   now: number;
   onSelect: (target: string | null) => void;
   onEarth: () => void;
+  onReplay: () => void;
 };
 
 const millions = (au: number) => `${Math.round((au * AU_KM) / 1e6).toLocaleString()} million km`;
@@ -31,14 +32,14 @@ function lightTime(au: number) {
   return minutes < 60 ? `${minutes.toFixed(1)} min` : `${Math.floor(minutes / 60)} hr ${Math.round(minutes % 60)} min`;
 }
 
-export default function SolarPanel({ target, eruptions, space, card, mars, saturn, signals, signalsFailed, now, onSelect, onEarth }: Props) {
+export default function SolarPanel({ target, eruptions, space, card, mars, saturn, signals, signalsFailed, now, onSelect, onEarth, onReplay }: Props) {
   const world = WORLDS.find((w) => w.name === target);
   const eruption = eruptions?.find((e) => e.id === target);
   const rover = mars?.rovers.find((r) => r.name === target);
   if (!target) {
     return (
       <>
-        <SpaceList space={space} now={now} onEruption={onSelect} onSignals={() => onSelect(SIGNALS)} />
+        <SpaceList space={space} now={now} onEruption={onSelect} onSignals={() => onSelect(SIGNALS)} onReplay={onReplay} />
         <section>
           <h2>Visit</h2>
           <ul className="worlds">

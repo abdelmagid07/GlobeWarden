@@ -26,7 +26,7 @@ The rule for what belongs: it can affect people or spacecraft. Everything else i
 - **Visit a world**, starting with Mars and the latest rover photos.
 - **Check for auroras** tonight from any city, without the city leaving the browser.
 - **Open an event** to see its source and how the report changed.
-- **Replay** a past event as it was known at each moment.
+- **Replay** the great storm of May 2024, seeing only the forecasts that existed at each moment.
 - **Check the scorecard** to see how accurate the predictions have been.
 
 ## Data sources
@@ -96,6 +96,8 @@ NASA's archive holds older predictions, so the scorecard doesn't have to start f
 
 Every observation stores when the event happened and when the app learned about it. Replay uses the second, so it can only go back to the day polling started.
 
+The storm of May 2024 is older than that, so its replay is built once from archives instead: NASA records when each simulation finished, which shows what was known when. It ships with the site as a small file and needs no server.
+
 ### Handling feed failures
 
 Each feed is polled separately, so one failure doesn't block the others. A failing feed is retried after 1 minute, then 2, 4 and so on, up to its normal interval. The site keeps showing saved data and says which source is late.
@@ -140,6 +142,8 @@ Monitoring with Prometheus and Grafana follows once the public parts work.
 - [x] Who's talking: spacecraft in contact with NASA's antennas, drawn where they are, with how long their signals take
 - [x] Our own arrival model, scored on the same page as NASA
 - [x] Visit the Moon with its landing sites, and Jupiter and Saturn with their moons where they are now
+- [x] Replay the storm of May 2024, from the first eruption to the auroras
+- [ ] Replay any event from our own saved history
 - [ ] Place close asteroids in the solar system, using positions from JPL Horizons
 
 ## Later ideas

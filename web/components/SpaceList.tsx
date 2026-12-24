@@ -15,9 +15,9 @@ const Icon = ({ shape, color }: { shape: keyof typeof ICONS; color: string }) =>
   <svg className="symbol" viewBox="0 0 24 24" width={13} height={13} aria-hidden="true"><path d={ICONS[shape]} fill={color} fillRule="evenodd" /></svg>
 );
 
-type Props = { space: Space | null; now: number; onEruption: (id: string) => void; onAurora?: () => void; onSignals: () => void };
+type Props = { space: Space | null; now: number; onEruption: (id: string) => void; onAurora?: () => void; onSignals: () => void; onReplay?: () => void };
 
-export default function SpaceList({ space, now, onEruption, onAurora, onSignals }: Props) {
+export default function SpaceList({ space, now, onEruption, onAurora, onSignals, onReplay }: Props) {
   if (!space) return null;
   const { kp_now, kp_peak, flare, asteroid, arrivals } = space;
   const ahead = kp_peak && storm(kp_peak.magnitude);
@@ -64,6 +64,7 @@ export default function SpaceList({ space, now, onEruption, onAurora, onSignals 
       </ol>
       {onAurora && <div><button className="more line" onClick={onAurora}>Can I see the aurora tonight?</button></div>}
       <div><button className="more line" onClick={onSignals}>Which spacecraft are talking to Earth?</button></div>
+      {onReplay && <div><button className="more line" onClick={onReplay}>Replay the great storm of May 2024</button></div>}
       <Link href="/scorecard" className="more">How often are these forecasts right?</Link>
     </section>
   );
