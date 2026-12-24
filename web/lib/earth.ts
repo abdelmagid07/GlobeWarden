@@ -8,6 +8,7 @@ export const NIGHT = `${GIBS}/VIIRS_Black_Marble/default/2016-01-01/GoogleMapsCo
 export const MAX_ZOOM = 8;
 // The zoomed-out Earth ships with the site, so the first view never waits on NASA.
 export const LOCAL_ZOOM = 3;
+export const SIDE = 360; // width of the text column on wide screens, which the globe is centered beside
 export const LOCAL_DAY = "/earth/day/{z}/{y}/{x}.jpg";
 export const LOCAL_NIGHT = "/earth/night/{z}/{y}/{x}.jpg";
 const SIZE = 256;

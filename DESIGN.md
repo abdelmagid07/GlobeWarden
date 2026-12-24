@@ -31,6 +31,8 @@ The rule for what belongs: it can affect people or spacecraft. Everything else i
 
 Panels show pictures and figures first. There are no caveat labels beside them: notes fold behind an "i", and what is predicted, estimated or not to scale is listed on the About page with the sources.
 
+The logo's O is an eclipse: the Sun breaking over Earth's edge. The page opens on the same eclipse, drawn exactly where the globe will be, and dawn then uncovers the live globe. Starting the globe can freeze a first-time visitor's page for about a second, so it starts only once the name is written and little is moving. The opening plays once per page load, a click or key skips it, and it never plays for people who ask their device for less motion.
+
 ## Data sources
 
 Each hazard comes from one feed, so no event appears twice. Counts are from December 2026.
@@ -146,6 +148,7 @@ Monitoring with Prometheus and Grafana follows once the public parts work.
 - [x] Visit the Moon with its landing sites, and Jupiter and Saturn with their moons where they are now
 - [x] Replay the storm of May 2024, from the first eruption to the auroras
 - [x] Declutter the interface and add an About page, ready to go online
+- [x] A logo, and an opening that uses it
 - [ ] Replay any event from our own saved history
 - [ ] Place close asteroids in the solar system, using positions from JPL Horizons
 

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { dateTime, getJson, until } from "@/lib/hazards";
 import { betterOnAll, odds, share, type Arrived, type Forecast, type Kind, type Scorecard, type Timing } from "@/lib/scorecard";
+import Logo from "./Logo";
 import { Bars, Head } from "./ui";
 import ArrivalChart, { columns, HourAxis } from "./ArrivalChart";
 
@@ -64,7 +65,7 @@ export default function ScorecardPage() {
 
   return (
     <div className="report">
-      <Link href="/" className="back">← Heliowatch</Link>
+      <Link href="/" className="home" aria-label="Back to the globe"><Logo /></Link>
       <h1>How good are solar storm forecasts?</h1>
       <p>NASA’s forecasts of solar eruptions reaching Earth, checked against what arrived since January 2023.</p>
       {!card && <p className="hint">{failed ? "Can’t reach the server. Try again in a minute." : "Loading…"}</p>}

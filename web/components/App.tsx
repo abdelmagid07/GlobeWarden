@@ -17,12 +17,15 @@ import { LENGTH, playedAt, sceneAt, STORM, type Storm } from "@/lib/replay";
 import type { Focus } from "./Globe";
 import Layers, { PERIODS } from "./Layers";
 import { Detail, Lists, type Tab } from "./Panels";
+import Logo from "./Logo";
+import Opening from "./Opening";
 import ReplayBar from "./ReplayBar";
 import type { EarthView } from "./SolarSystem";
 import { Choice } from "./ui";
 
 // The globe needs a real browser, so it is never rendered on the server.
-const Globe = dynamic(() => import("./Globe"), { ssr: false });
+const loadGlobe = () => import("./Globe");
+const Globe = dynamic(loadGlobe, { ssr: false });
 const SolarSystem = dynamic(() => import("./SolarSystem"), { ssr: false });
 const SolarPanel = dynamic(() => import("./SolarPanel"), { ssr: false });
 const AuroraPanel = dynamic(() => import("./AuroraPanel"), { ssr: false });
@@ -38,7 +41,16 @@ const VIEWS: [View, string, string][] = [
   ["night", "Night", "The whole Earth at night"],
 ];
 
+let opened = false; // the opening plays once per visit, not on the way back from another page
+
 export default function App() {
+  const [opening, setOpening] = useState<"dark" | "named" | "dawn" | null>(opened ? null : "dark");
+  const [ready, setReady] = useState(false);
+  useEffect(() => { loadGlobe(); }, []); // fetched at once, started when the opening allows
+  const onNamed = useCallback(() => setOpening("named"), []);
+  const onDawn = useCallback(() => setOpening("dawn"), []);
+  const onOpened = useCallback(() => { opened = true; setOpening(null); }, []);
+  const onReady = useCallback(() => setReady(true), []);
   const [days, setDays] = useState(7);
   const [view, setView] = useState<View>("live");
   const [shown, setShown] = useState<Hazard[]>(ALL_HAZARDS);
@@ -291,12 +303,12 @@ export default function App() {
     `${SOURCES[s.source]}: ${s.last_success ? `checked ${ago(s.last_success, now)}` : "not checked yet"}`);
 
   return (
-    <main>
+    <main className={opening ? `opening-${opening}` : undefined}>
       <div className="stage">
         <div className={place === "solar" || place === "leaving" ? "view gone" : "view"}>
-          <Globe events={events} shown={replaying ? NOTHING : shown} view={storm && replaying ? "day" : view} focus={focus} onSelect={pick}
+          {opening !== "dark" && <Globe events={events} shown={replaying ? NOTHING : shown} view={storm && replaying ? "day" : view} focus={focus} onSelect={pick}
             aurora={watching ? liveMap(aurora, now) : null} home={watching ? city : where === "earth" ? witness : null} storm={replaying ? storm : null} scene={scene}
-            away={place !== "earth"} looking={looking} onFar={setFar} />
+            away={place !== "earth"} looking={looking} onFar={setFar} onReady={onReady} />}
         </div>
         {mounted && (
           <div className={place === "earth" ? "view over gone" : "view over"}>
@@ -314,7 +326,7 @@ export default function App() {
 
       <aside ref={panel}>
         <header>
-          <h1>Heliowatch</h1>
+          <h1><Logo /></h1>
           <Link href="/about">About</Link>
         </header>
         <div className="scroll" key={replaying ? "replay" : selected ?? target ?? (watching ? "aurora" : place)}>
@@ -366,6 +378,7 @@ export default function App() {
           )}
         </>)}
       </div>
+      {opening && <Opening ready={ready} onNamed={onNamed} onDawn={onDawn} onDone={onOpened} />}
     </main>
   );
 }

@@ -3,7 +3,7 @@
 import * as maplibregl from "maplibre-gl";
 import { useEffect, useRef, useState } from "react";
 import {
-  DAY, liveTiles, loadLiveTile, LOCAL_DAY, LOCAL_NIGHT, LOCAL_ZOOM, MAX_ZOOM, NIGHT, openingLongitude, subsolarPoint, sunFrom, type View,
+  DAY, liveTiles, loadLiveTile, LOCAL_DAY, LOCAL_NIGHT, LOCAL_ZOOM, MAX_ZOOM, NIGHT, openingLongitude, SIDE, subsolarPoint, sunFrom, type View,
 } from "@/lib/earth";
 import { loadAuroraTile, showOnGlobe, unpack, type AuroraMap, type City } from "@/lib/aurora";
 import { CORNERS, createNight } from "@/lib/night";
@@ -26,12 +26,12 @@ type Props = {
   onFar: (far: boolean) => void;                // the visitor zoomed well out, or came back in
   storm: Storm | null;                          // a past storm being replayed
   scene: Scene | null;                          // and the moment it has reached
+  onReady: () => void;                          // the globe can be seen, or never will be
 };
 type Expression = maplibregl.ExpressionSpecification;
 
 const EMPTY: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
 const EVENT_LAYERS = ["quakes", "symbols", "specks"];
-const SIDE = 360; // width of the text column on wide screens
 const NASA = '<a href="https://earthdata.nasa.gov/gibs" target="_blank">NASA GIBS</a>';
 const english: Expression = ["coalesce", ["get", "name:en"], ["get", "name:latin"], ["get", "name"]];
 
@@ -161,7 +161,7 @@ const drawFocus = () => draw(128, (c) => {
   }
 });
 
-export default function Globe({ events, shown, view, focus, onSelect, aurora, home: place, away, looking, onFar, storm, scene }: Props) {
+export default function Globe({ events, shown, view, focus, onSelect, aurora, home: place, away, looking, onFar, storm, scene, onReady }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const skyCanvas = useRef<HTMLCanvasElement>(null);
   const skyLabels = useRef<HTMLDivElement>(null);
@@ -169,6 +169,7 @@ export default function Globe({ events, shown, view, focus, onSelect, aurora, ho
   const [failed, setFailed] = useState(false);
   const select = useRef(onSelect);
   const goFar = useRef(onFar);
+  const drawn = useRef(onReady);
   const isAway = useRef(away);
   const home = useRef(2);
   // The moment the globe shows: now, except in a replay.
@@ -176,7 +177,7 @@ export default function Globe({ events, shown, view, focus, onSelect, aurora, ho
   const moment = () => replayed.current ?? Date.now();
   const redrawSky = useRef(() => {});
   const firstView = useRef(view);
-  useEffect(() => { select.current = onSelect; goFar.current = onFar; isAway.current = away; }, [onSelect, onFar, away]);
+  useEffect(() => { select.current = onSelect; goFar.current = onFar; drawn.current = onReady; isAway.current = away; }, [onSelect, onFar, onReady, away]);
 
   useEffect(() => {
     maplibregl.setWorkerUrl("/maplibre/maplibre-gl-worker.mjs");
@@ -207,6 +208,7 @@ export default function Globe({ events, shown, view, focus, onSelect, aurora, ho
       });
     } catch {
       setFailed(true); // no WebGL2
+      drawn.current();
       return;
     }
     m.touchZoomRotate.disableRotation();
@@ -215,9 +217,18 @@ export default function Globe({ events, shown, view, focus, onSelect, aurora, ho
     m.setPadding({ top: 0, right: 0, left, bottom });
     m.addControl(new maplibregl.AttributionControl({ compact: true,
       customAttribution: "Planets: Solar System Scope" }), "top-right");
-    // Show the credits for a few seconds, then fold them behind the info button.
-    const foldCredits = setTimeout(() =>
-      box.current?.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show"), 6000);
+    // The credits start folded behind the info button.
+    const credits = box.current!.querySelector(".maplibregl-ctrl-attrib");
+    credits?.classList.remove("maplibregl-compact-show");
+    credits?.removeAttribute("open");
+    // Earth's own photos are enough to show it. Labels and details come from elsewhere and can follow.
+    const shows = (e: maplibregl.MapSourceDataEvent) => {
+      if (e.sourceId !== `${firstView.current}-far` || !e.tile || !m.isSourceLoaded(e.sourceId)) return;
+      m.off("sourcedata", shows);
+      m.once("render", () => drawn.current());
+      m.triggerRepaint();
+    };
+    m.on("sourcedata", shows);
 
     let sky: ReturnType<typeof createSky> = null;
     try {
@@ -310,7 +321,6 @@ export default function Globe({ events, shown, view, focus, onSelect, aurora, ho
       stop();
       cancelAnimationFrame(frame);
       clearInterval(moveSun);
-      clearTimeout(foldCredits);
       window.removeEventListener("pointerdown", stop);
       window.removeEventListener("wheel", stop);
       window.removeEventListener("keydown", stop);

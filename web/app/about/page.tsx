@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import Logo from "@/components/Logo";
 
 export const metadata: Metadata = { title: "About Heliowatch", description: "What Heliowatch shows, what is estimated, and where the data comes from." };
 
@@ -26,7 +27,7 @@ const SOURCES: [string, ReactNode][] = [
 export default function About() {
   return (
     <div className="report">
-      <Link href="/" className="back">← Heliowatch</Link>
+      <Link href="/" className="home" aria-label="Back to the globe"><Logo /></Link>
       <h1>About Heliowatch</h1>
       <p>Live hazards on Earth, and heading for it. Agencies overwrite their reports as they learn more. Heliowatch keeps every version, and checks predictions against what happened.</p>
       <p className="warning"><b>This is not a warning service.</b> Data can be late or wrong. In an emergency, follow your local authorities.</p>
