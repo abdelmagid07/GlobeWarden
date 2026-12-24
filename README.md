@@ -1,6 +1,6 @@
-# GlobeWarden
+# Heliowatch
 
-A live 3D map of storms, floods, wildfires and earthquakes that remembers every version of every report. See [DESIGN.md](DESIGN.md) for the full plan.
+Live hazards on Earth and heading for it: earthquakes, storms, fires, solar eruptions and asteroids. It remembers every version of every report. See [DESIGN.md](DESIGN.md) for the full plan.
 
 **Status:** the pollers, history database, API and globe work. Location search and replay come next.
 
@@ -9,7 +9,7 @@ A live 3D map of storms, floods, wildfires and earthquakes that remembers every 
 You need Docker, and Node.js 22 for the website.
 
 ```sh
-cp .env.example .env          # then set a password in .env
+cp .env.example .env          # then set a password and a free NASA key in .env
 docker compose up -d --build
 docker compose logs -f poller
 
@@ -37,6 +37,7 @@ python -m venv .venv
 | File | Job |
 | --- | --- |
 | [hazard/feeds.py](hazard/feeds.py) | Fetches each feed and converts it to one common shape |
+| [hazard/space.py](hazard/space.py) | The same for solar, asteroid and fireball feeds |
 | [hazard/store.py](hazard/store.py) | Decides what is new, changed or withdrawn |
 | [hazard/poller.py](hazard/poller.py) | Runs one thread per feed and records every check |
 | [hazard/api.py](hazard/api.py) | Read-only API for the website; try it at http://localhost:8000/docs |
@@ -49,6 +50,12 @@ python -m venv .venv
 | `usgs_month` | 1 hour | Late corrections to the past month's earthquakes |
 | `eonet` | 15 minutes | Storms, wildfires, icebergs |
 | `gdacs` | 15 minutes | Floods |
+| `noaa_flares` | 5 minutes | Solar flares |
+| `noaa_kp` | 15 minutes | Geomagnetic activity: 3 days of predictions, then what happened |
+| `donki_cme`, `donki_shock` | 2 hours | Solar eruptions, NASA's arrival predictions, and shocks that arrived |
+| `jpl_approaches` | 3 hours | Asteroids passing within 7.5 million km |
+| `jpl_sentry` | 6 hours | Asteroids with a possible future impact |
+| `jpl_fireballs` | 6 hours | Meteors that exploded in the atmosphere |
 
 ## Imagery
 

@@ -19,7 +19,7 @@ class Report:
     title: str
     occurred_at: datetime
     last_activity_at: datetime
-    location: dict[str, Any]  # GeoJSON, longitude first
+    location: dict[str, Any] | None  # GeoJSON, longitude first; None if not on Earth
     raw: dict[str, Any]
     source_updated_at: datetime | None = None
     closed_at: datetime | None = None
@@ -28,6 +28,7 @@ class Report:
     magnitude: float | None = None
     magnitude_unit: str | None = None
     depth_km: float | None = None
+    fingerprint: Any = None  # extra facts whose change makes a new version
 
 
 @dataclass

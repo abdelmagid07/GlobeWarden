@@ -6,8 +6,8 @@ import "./globals.css";
 const plex = IBM_Plex_Sans({ subsets: ["latin"], weight: ["400", "500", "600"] });
 
 export const metadata: Metadata = {
-  title: "GlobeWarden",
-  description: "A live globe of earthquakes, storms, wildfires and floods that remembers how every report changed.",
+  title: "Heliowatch",
+  description: "Live hazards on Earth and heading for it: earthquakes, storms, solar eruptions and asteroids, with every revision kept.",
 };
 export const viewport: Viewport = { themeColor: "#000000" };
 

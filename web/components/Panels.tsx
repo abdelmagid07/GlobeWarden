@@ -1,7 +1,8 @@
 import {
   ago, cleanTitle, dateTime, describeChange, HAZARDS, measure, severity, SOURCES,
-  type Change, type EventDetail, type EventProperties, type Version,
+  type Change, type EventDetail, type EventProperties, type Space, type Version,
 } from "@/lib/hazards";
+import SpaceList from "./SpaceList";
 import Symbol from "./Symbol";
 
 /** "4.4" crossed out, then "4.6": the old value stays visible. */
@@ -13,16 +14,18 @@ function ChangeText({ change }: { change: Change }) {
 type ListProps = {
   notable: EventProperties[] | null;
   changes: Version[];
+  space: Space | null;
   period: string;
   now: number;
   onSelect: (key: string) => void;
 };
 
-export function Lists({ notable, changes, period, now, onSelect }: ListProps) {
+export function Lists({ notable, changes, space, period, now, onSelect }: ListProps) {
   return (
     <>
+      <SpaceList space={space} now={now} />
       <section>
-        <h2>Most significant, past {period}</h2>
+        <h2>On Earth, past {period}</h2>
         {!notable && <p className="hint">Loading…</p>}
         {notable?.length === 0 && <p className="hint">No active storms or earthquakes in this period.</p>}
         <ol>
@@ -44,7 +47,7 @@ export function Lists({ notable, changes, period, now, onSelect }: ListProps) {
         <p className="hint">Agencies overwrite these. Every version is kept here.</p>
         {changes.length === 0 && <p className="hint">No revisions caught yet.</p>}
         <ol>
-          {changes.slice(0, 4).map((v) => (
+          {changes.slice(0, 3).map((v) => (
             <li key={v.id}>
               <button className="row" onClick={() => onSelect(`${v.source}/${v.source_id}`)}>
                 <Symbol hazard={v.hazard} color={v.hazard === "earthquake" ? severity(v.magnitude).color : undefined} />

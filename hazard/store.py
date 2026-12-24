@@ -35,6 +35,8 @@ def content_hash(r: Report) -> str:
         r.review_status, r.alert_level, r.magnitude, r.magnitude_unit, r.depth_km,
         r.location, r.raw.get("geometry"),  # raw geometry holds EONET's full track
     ]
+    if r.fingerprint is not None:  # added only when used, so older fingerprints stay valid
+        facts.append(r.fingerprint)
     return hashlib.sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()
 
 
@@ -52,7 +54,7 @@ VALUES (%(run_id)s, %(source)s, %(source_id)s, 'listed', %(now)s,
     %(source_updated_at)s, %(occurred_at)s, %(last_activity_at)s, %(closed_at)s,
     %(hazard)s, %(kind)s, %(origin)s, %(title)s, %(review_status)s, %(alert_level)s,
     %(magnitude)s, %(magnitude_unit)s, %(depth_km)s,
-    ST_GeomFromGeoJSON(%(location)s)::geography, %(content_hash)s, %(raw)s)
+    ST_GeomFromGeoJSON(%(location)s::text)::geography, %(content_hash)s, %(raw)s)
 RETURNING id
 """
 
@@ -160,7 +162,8 @@ def save_reports(conn: psycopg.Connection, run_id: int, source: str,
                     row = conn.execute(INSERT_OBSERVATION, {
                         **vars(r), "run_id": run_id, "source": source,
                         "source_id": source_id, "now": now,
-                        "location": json.dumps(r.location), "raw": Jsonb(r.raw),
+                        "location": r.location and json.dumps(r.location),
+                        "raw": Jsonb(r.raw),
                         "content_hash": digest}).fetchone()
                     conn.execute(UPSERT_EVENT, {"id": row["id"], "aliases": r.aliases})
             except BAD_REPORT as e:

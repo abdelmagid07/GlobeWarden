@@ -28,7 +28,8 @@ export const severity = (magnitude: number | null) =>
 export type Hazard = keyof typeof HAZARDS;
 export const ALL_HAZARDS = Object.keys(HAZARDS) as Hazard[];
 
-export const SOURCES: Record<string, string> = { usgs: "USGS", eonet: "NASA EONET", gdacs: "GDACS" };
+export const SOURCES: Record<string, string> = { usgs: "USGS", eonet: "NASA EONET", gdacs: "GDACS",
+  donki: "NASA DONKI", noaa: "NOAA", jpl: "NASA JPL" };
 
 export type EventProperties = {
   key: string;
@@ -66,6 +67,15 @@ export type Version = {
   changes: Change[];
 };
 export type EventDetail = { versions: Version[]; track: [number, number][]; url: string | null };
+type Brief = { source_id: string; title: string; magnitude: number; time: string };
+export type Space = {
+  kp_now: Brief | null;
+  kp_peak: Brief | null;
+  flare: Brief | null;
+  asteroid: Brief | null;
+  arrivals: { source_id: string; left_sun: string; arrives: string; speed: number | null; glancing: boolean; url: string | null }[];
+};
+
 export type SourceStatus = { source: string; last_success: string | null; late: boolean };
 
 export async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
@@ -85,6 +95,12 @@ export function ago(iso: string, now: number): string {
   if (minutes < 60) return `${minutes} min ago`;
   if (minutes < 48 * 60) return `${Math.round(minutes / 60)} hr ago`;
   return `${Math.round(minutes / 1440)} days ago`;
+}
+
+/** "in 5 hr", for things that haven't happened yet. */
+export function until(iso: string, now: number): string {
+  const hours = (Date.parse(iso) - now) / 3_600_000;
+  return hours < 1 ? "within the hour" : hours < 48 ? `in ${Math.round(hours)} hr` : `in ${Math.round(hours / 24)} days`;
 }
 
 export const dateTime = (iso: string) =>

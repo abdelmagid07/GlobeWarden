@@ -24,11 +24,12 @@ aside { position: absolute; inset: 0 auto 0 0; width: 440px; padding: 28px 112px
 aside > * { pointer-events: auto; }
 h1 { font-size: 16px; font-weight: 600; }
 header p { color: var(--dim); }
-.scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; margin: 34px -8px 0; padding: 0 8px; }
-section + section { margin-top: 32px; }
+.scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; margin: 26px -8px 0; padding: 0 8px; }
+section + section { margin-top: 24px; }
 h2, h3 { font-size: 13px; font-weight: 500; color: var(--dim); }
 section > ol { margin-top: 8px; }
 
+a.row { text-decoration: none; }
 .row { display: grid; grid-template-columns: 34px 1fr auto; align-items: baseline; width: 100%; padding: 5px 0; }
 .row .symbol { align-self: start; margin-top: 3px; }
 .row b { font-weight: 600; font-size: 14px; }

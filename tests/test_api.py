@@ -63,7 +63,10 @@ def test_eonet_copies_of_gdacs_are_shown_at_the_right_time(api, save):
 
 
 def test_status_flags_late_sources(api, save, conn):
-    save("usgs"); save("gdacs")
-    conn.execute("UPDATE feed_runs SET finished_at = now() - interval '2 hours' WHERE source = 'gdacs'")
-    assert {s["source"]: s["late"] for s in api.get("/api/status").json()} == {
-        "usgs": False, "gdacs": True, "eonet": True}
+    for feed in ("usgs_day", "usgs_month", "gdacs"):
+        conn.execute("INSERT INTO feed_runs (feed, source, status, finished_at) VALUES (%s, 'x', 'ok', now())", [feed])
+    conn.execute("UPDATE feed_runs SET finished_at = now() - interval '2 hours' WHERE feed = 'gdacs'")
+    late = {s["source"]: s["late"] for s in api.get("/api/status").json()}
+    assert (late["usgs"], late["gdacs"], late["eonet"]) == (False, True, True)
+    conn.execute("DELETE FROM feed_runs WHERE feed = 'usgs_month'")
+    assert {s["source"]: s["late"] for s in api.get("/api/status").json()}["usgs"]  # one of its two is missing

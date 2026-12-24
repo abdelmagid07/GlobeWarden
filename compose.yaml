@@ -16,6 +16,7 @@ services:
   poller:
     build: .
     environment:
+      NASA_API_KEY: ${NASA_API_KEY:-DEMO_KEY}
       DATABASE_URL: postgresql://hazard:${POSTGRES_PASSWORD}@db:5432/hazard
     depends_on:
       db: { condition: service_healthy }

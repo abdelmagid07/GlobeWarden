@@ -13,6 +13,9 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool, PoolTimeout
 
 from hazard.feeds import FEEDS
+from hazard.space import SPACE_FEEDS, best_analysis
+
+EARTH = ["earthquake", "wildfire", "storm", "flood", "iceberg"]
 
 # What a visitor would call a change. Order is display order.
 COMPARED = ["magnitude", "depth_km", "alert_level", "review_status", "kind", "title"]
@@ -69,6 +72,24 @@ def official_url(source: str, raw: dict[str, Any]) -> str | None:
     return url if url and url.startswith(("https://", "http://")) else None
 
 
+def earth_arrivals(eruptions: list[dict], now: datetime) -> list[dict]:
+    """NASA's current prediction for each eruption still on its way to Earth."""
+    arrivals = []
+    for e in eruptions:
+        best = best_analysis(e["raw"])
+        runs = [r for r in best.get("enlilList") or [] if r.get("estimatedShockArrivalTime")]
+        if not runs:
+            continue
+        run = max(runs, key=lambda r: r["modelCompletionTime"])
+        at = datetime.fromisoformat(run["estimatedShockArrivalTime"])
+        if at > now:
+            arrivals.append({
+                "source_id": e["source_id"], "left_sun": e["time"], "arrives": at,
+                "speed": best.get("speed"), "glancing": bool(run.get("isEarthGB")),
+                "url": e["raw"].get("link")})
+    return sorted(arrivals, key=lambda a: a["arrives"])
+
+
 def create_app(database_url: str | None = None) -> FastAPI:
     pool = ConnectionPool(
         database_url or os.environ["DATABASE_URL"], min_size=1, max_size=8, timeout=5, open=False,
@@ -82,7 +103,7 @@ def create_app(database_url: str | None = None) -> FastAPI:
         yield
         pool.close()
 
-    app = FastAPI(title="GlobeWarden API", lifespan=lifespan)
+    app = FastAPI(title="Heliowatch API", lifespan=lifespan)
     app.add_middleware(GZipMiddleware, minimum_size=1000)
 
     @app.exception_handler(PoolTimeout)
@@ -101,10 +122,10 @@ def create_app(database_url: str | None = None) -> FastAPI:
                     e.last_activity_at + {SHIFT} AS time,
                     ST_AsGeoJSON(e.location, 4) AS location
                 FROM events e JOIN observations o ON o.id = e.latest_observation_id
-                WHERE e.listing = 'listed' AND e.hazard <> 'other_seismic'
+                WHERE e.listing = 'listed' AND e.hazard = ANY(%s)
                   AND (e.last_activity_at > now() - %s
                        OR (e.source = 'eonet' AND e.closed_at IS NULL))
-            """, [timedelta(days=days)]).fetchall()
+            """, [EARTH, timedelta(days=days)]).fetchall()
         return {"type": "FeatureCollection", "features": [
             {"type": "Feature", "geometry": json.loads(r.pop("location")),
              "properties": {"key": f"{r['source']}/{r['source_id']}", **r}} for r in rows]}
@@ -135,25 +156,57 @@ def create_app(database_url: str | None = None) -> FastAPI:
         and their constant small corrections would bury everything else."""
         response.headers["Cache-Control"] = "public, max-age=30"
         with pool.connection() as conn:
-            rows = conn.execute(f"{VERSIONS} WHERE p.id IS NOT NULL AND o.hazard <> 'other_seismic'"
+            rows = conn.execute(f"{VERSIONS} WHERE p.id IS NOT NULL AND o.hazard = ANY(%s)"
                                 " AND (o.hazard <> 'earthquake'"
                                 "      OR greatest(o.magnitude, p.magnitude) >= 2.5)"
-                                " ORDER BY o.id DESC LIMIT %s", [limit * 3]).fetchall()
+                                " ORDER BY o.id DESC LIMIT %s", [EARTH, limit * 3]).fetchall()
         described = [describe(r) for r in rows]
         return [d for d in described if d["changes"]][:limit]
+
+    @app.get("/api/space")
+    def space(response: Response) -> dict:
+        """What the Sun and passing asteroids mean for Earth right now."""
+        response.headers["Cache-Control"] = "public, max-age=60"
+        now = datetime.now(UTC)
+        latest = ("SELECT o.source_id, o.title, o.magnitude, o.review_status, o.occurred_at AS time,"
+                  " o.raw FROM events e JOIN observations o ON o.id = e.latest_observation_id"
+                  " WHERE e.listing = 'listed' AND e.hazard = %s AND e.occurred_at BETWEEN %s AND %s")
+        day = timedelta(days=1)
+        with pool.connection() as conn:
+            kp = conn.execute(latest, ["geomagnetic", now - day, now + 3 * day]).fetchall()
+            flare = conn.execute(f"{latest} ORDER BY o.magnitude DESC NULLS LAST LIMIT 1",
+                                 ["solar_flare", now - 7 * day, now]).fetchone()
+            eruptions = conn.execute(latest, ["solar_eruption", now - 10 * day, now]).fetchall()
+            passes = conn.execute(f"{latest} ORDER BY o.magnitude LIMIT 1",
+                                  ["asteroid_pass", now, now + 7 * day]).fetchone()
+
+        def brief(row: dict | None) -> dict | None:
+            return row and {k: row[k] for k in ("source_id", "title", "magnitude", "time")}
+
+        seen = [r for r in kp if r["review_status"] != "predicted"]
+        ahead = [r for r in kp if r["review_status"] == "predicted"]
+        return {
+            "kp_now": brief(max(seen, key=lambda r: r["time"], default=None)),
+            "kp_peak": brief(max(ahead, key=lambda r: r["magnitude"], default=None)),
+            "flare": brief(flare),
+            "asteroid": brief(passes),
+            "arrivals": earth_arrivals(eruptions, now)}
 
     @app.get("/api/status")
     def status() -> list[dict]:
         """How fresh each agency's data is."""
-        every: dict[str, timedelta] = {}
-        for f in FEEDS:
-            every[f.source] = min(f.every, every.get(f.source, f.every))
         with pool.connection() as conn:
-            rows = conn.execute("SELECT source, max(finished_at) AS at FROM feed_runs"
+            rows = conn.execute("SELECT feed, max(finished_at) AS at FROM feed_runs"
                                 " WHERE status IN ('ok', 'incomplete') GROUP BY 1").fetchall()
-        last = {r["source"]: r["at"] for r in rows}
-        return [{"source": s, "last_success": last.get(s),
-                 "late": s not in last or datetime.now(UTC) - last[s] > gap * 3}
-                for s, gap in every.items()]
+        last = {r["feed"]: r["at"] for r in rows}
+        now = datetime.now(UTC)
+        sources: dict[str, dict] = {}
+        for f in FEEDS + SPACE_FEEDS:
+            s = sources.setdefault(f.source, {"source": f.source, "last_success": None, "late": False})
+            at = last.get(f.name)
+            # One late feed makes its source late, even if the source's others are fine.
+            s["late"] |= at is None or now - at > f.every * 3
+            s["last_success"] = max(filter(None, [s["last_success"], at]), default=None)
+        return list(sources.values())
 
     return app

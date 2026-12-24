@@ -1,5 +1,5 @@
 {
-  "name": "globewarden-web",
+  "name": "heliowatch-web",
   "private": true,
   "scripts": {
     "predev": "node copy-worker.mjs",

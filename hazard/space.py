@@ -1,0 +1,197 @@
+"""Feeds for hazards from beyond Earth: the Sun, asteroids and fireballs."""
+import os
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import httpx
+
+from hazard.feeds import Batch, Feed, Lookup, Report, _parse_all
+
+LUNAR_DISTANCES_PER_AU = 149_597_870.7 / 384_400
+
+
+def _time(value: str | None) -> datetime | None:
+    """These feeds mix '...Z' with times that are UTC but don't say so."""
+    if not value or value == "Unk":
+        return None
+    at = datetime.fromisoformat(value)
+    return at if at.tzinfo else at.replace(tzinfo=UTC)
+
+
+def cannot_confirm(client: httpx.Client, source_id: str) -> Lookup:
+    return "unknown"
+
+
+# --- NASA DONKI: solar eruptions, and shocks arriving at Earth and spacecraft ---
+
+def best_analysis(cme: dict) -> dict[str, Any]:
+    """The measurement NASA currently trusts most."""
+    analyses = cme.get("cmeAnalyses") or []
+    trusted = [a for a in analyses if a.get("isMostAccurate")]
+    return (trusted or analyses or [{}])[-1]
+
+
+def parse_cme(item: dict) -> Report:
+    links = sorted(e["activityID"] for e in item.get("linkedEvents") or [])
+    # Everything NASA might revise, including each prediction of when it reaches Earth.
+    measured = [[a.get("speed"), a.get("latitude"), a.get("longitude"), a.get("halfAngle"),
+                 a.get("isMostAccurate"),
+                 sorted([r["modelCompletionTime"], r.get("estimatedShockArrivalTime") or "",
+                         str(r.get("isEarthGB"))] for r in a.get("enlilList") or [])]
+                for a in item.get("cmeAnalyses") or []]
+    return Report(
+        source_id=item["activityID"], aliases=[item["activityID"]],
+        hazard="solar_eruption", kind="CME", origin=item.get("catalog") or "DONKI",
+        title="Solar eruption", occurred_at=_time(item["startTime"]),
+        last_activity_at=_time(item["startTime"]), location=None, raw=item,
+        magnitude=best_analysis(item).get("speed"), magnitude_unit="km/s",
+        fingerprint=[measured, links])
+
+
+def parse_shock(item: dict) -> Report:
+    return Report(
+        source_id=item["activityID"], aliases=[item["activityID"]],
+        hazard="solar_shock", kind="IPS", origin=item.get("catalog") or "DONKI",
+        title=f"Solar shock at {item['location']}", occurred_at=_time(item["eventTime"]),
+        last_activity_at=_time(item["eventTime"]), location=None, raw=item,
+        fingerprint=sorted(e["activityID"] for e in item.get("linkedEvents") or []))
+
+
+def _donki(kind: str, parse):
+    def fetch(client: httpx.Client, now: datetime) -> Batch:
+        # The key goes in a header: a failed request's URL is saved in feed_runs.
+        r = client.get(f"https://api.nasa.gov/DONKI/{kind}",
+                       params={"startDate": str((now - timedelta(days=30)).date()),
+                               "endDate": str((now + timedelta(days=1)).date())},
+                       headers={"X-Api-Key": os.environ.get("NASA_API_KEY") or "DEMO_KEY"})
+        r.raise_for_status()
+        return _parse_all(r.json() if r.content else [], parse)
+    return fetch
+
+
+# --- NOAA space weather: flares, and how disturbed Earth's magnetic field is ---
+
+NOAA = "https://services.swpc.noaa.gov"
+
+
+def parse_flare(item: dict) -> Report:
+    began = _time(item["begin_time"])
+    size = item.get("max_class") or item["begin_class"]
+    return Report(
+        source_id=f"FLR:{item['begin_time']}", aliases=[f"FLR:{item['begin_time']}"],
+        hazard="solar_flare", kind=size[0], origin="NOAA GOES", title=f"{size} solar flare",
+        occurred_at=began, last_activity_at=_time(item.get("max_time")) or began,
+        closed_at=_time(item.get("end_time")), location=None, raw=item,
+        magnitude=item.get("max_xrlong"), magnitude_unit="W/m2")
+
+
+def parse_kp(item: dict) -> Report:
+    """One 3-hour slot. It is saved first as a prediction, then again as what happened."""
+    at = _time(item["time_tag"])
+    return Report(
+        source_id=f"KP:{item['time_tag']}", aliases=[f"KP:{item['time_tag']}"],
+        hazard="geomagnetic", kind="Kp", origin="NOAA SWPC", title="Geomagnetic activity",
+        occurred_at=at, last_activity_at=at, location=None, raw=item,
+        review_status=item["observed"], alert_level=item.get("noaa_scale"),
+        magnitude=item["kp"], magnitude_unit="Kp")
+
+
+def _noaa(path: str, parse):
+    def fetch(client: httpx.Client, now: datetime) -> Batch:
+        return _parse_all(client.get(f"{NOAA}/{path}").raise_for_status().json(), parse)
+    return fetch
+
+
+# --- NASA JPL: asteroids passing Earth, possible future impacts, and fireballs ---
+
+JPL = "https://ssd-api.jpl.nasa.gov"
+
+
+def parse_approach(item: dict) -> Report:
+    at = datetime.strptime(item["cd"], "%Y-%b-%d %H:%M").replace(tzinfo=UTC)
+    # The date can shift as the orbit is refined, so neighbouring days are the same pass.
+    days = [f"CA:{item['des']}@{(at + timedelta(days=d)).date()}" for d in (0, -1, 1)]
+    return Report(
+        source_id=days[0], aliases=days, hazard="asteroid_pass", kind="close approach",
+        origin="JPL CNEOS", title=(item.get("fullname") or item["des"]).strip(" ()"),
+        occurred_at=at, last_activity_at=at, location=None, raw=item,
+        magnitude=round(float(item["dist"]) * LUNAR_DISTANCES_PER_AU, 3),
+        magnitude_unit="lunar distances")
+
+
+def parse_risk(item: dict) -> Report:
+    first_year = datetime(int(item["range"].split("-")[0]), 1, 1, tzinfo=UTC)
+    return Report(
+        source_id=f"IMP:{item['des']}", aliases=[f"IMP:{item['des']}"], hazard="impact_risk",
+        kind="possible impact", origin="JPL Sentry", title=item["fullname"].strip(" ()"),
+        occurred_at=first_year, last_activity_at=first_year, location=None, raw=item,
+        magnitude=float(item["ps_cum"]), magnitude_unit="Palermo scale",
+        fingerprint=[item["ip"], item["range"], item["n_imp"]])
+
+
+def parse_fireball(item: dict) -> Report:
+    at = _time(item["date"])
+    location = None
+    if item["lat"] and item["lon"]:
+        location = {"type": "Point", "coordinates": [
+            float(item["lon"]) * (-1 if item["lon-dir"] == "W" else 1),
+            float(item["lat"]) * (-1 if item["lat-dir"] == "S" else 1)]}
+    return Report(
+        source_id=f"FB:{item['date']}", aliases=[f"FB:{item['date']}"], hazard="fireball",
+        kind="fireball", origin="JPL CNEOS", title="Fireball", occurred_at=at,
+        last_activity_at=at, location=location, raw=item,
+        magnitude=float(item["impact-e"]), magnitude_unit="kilotons")
+
+
+def _jpl_table(path: str, params, parse):
+    def fetch(client: httpx.Client, now: datetime) -> Batch:
+        data = client.get(f"{JPL}/{path}", params=params(now)).raise_for_status().json()
+        rows = [dict(zip(data["fields"], row)) for row in data.get("data") or []]
+        batch = _parse_all(rows, parse)
+        if int(data["count"]) != len(rows):
+            batch.problems.append("JPL sent fewer rows than it said it would")
+        return batch
+    return fetch
+
+
+def sentry_fetch(client: httpx.Client, now: datetime) -> Batch:
+    data = client.get(f"{JPL}/sentry.api").raise_for_status().json()
+    batch = _parse_all(data["data"], parse_risk)
+    if int(data["count"]) != len(data["data"]):
+        batch.problems.append("JPL sent fewer objects than it said it would")
+    return batch
+
+
+def sentry_lookup(client: httpx.Client, source_id: str) -> Lookup:
+    """JPL says outright when it has ruled out an asteroid's possible impacts."""
+    try:
+        r = client.get(f"{JPL}/sentry.api", params={"des": source_id.removeprefix("IMP:")})
+        data = r.json()
+    except (httpx.HTTPError, ValueError):
+        return "unknown"
+    if "removed" in data:
+        return "gone"
+    return "found" if r.status_code == 200 and "summary" in data else "unknown"
+
+
+HOUR = timedelta(hours=1)
+SPACE_FEEDS = [
+    # Get a free NASA key: the shared demo key allowed only 10 requests when we checked.
+    Feed("donki_cme", "donki", 2 * HOUR, 28 * 24 * HOUR, _donki("CME", parse_cme), cannot_confirm),
+    Feed("donki_shock", "donki", 2 * HOUR, 28 * 24 * HOUR, _donki("IPS", parse_shock), cannot_confirm),
+    Feed("noaa_flares", "noaa", HOUR / 12, 6 * 24 * HOUR,
+         _noaa("json/goes/primary/xray-flares-7-day.json", parse_flare), cannot_confirm),
+    Feed("noaa_kp", "noaa", HOUR / 4, 6 * 24 * HOUR,
+         _noaa("products/noaa-planetary-k-index-forecast.json", parse_kp), cannot_confirm),
+    Feed("jpl_approaches", "jpl", 3 * HOUR, 6 * 24 * HOUR,
+         _jpl_table("cad.api", lambda now: {
+             "date-min": str((now - timedelta(days=7)).date()),
+             "date-max": str((now + timedelta(days=60)).date()),
+             "dist-max": "0.05", "fullname": "true", "diameter": "true"}, parse_approach),
+         cannot_confirm),
+    Feed("jpl_sentry", "jpl", 6 * HOUR, 24 * HOUR, sentry_fetch, sentry_lookup),
+    Feed("jpl_fireballs", "jpl", 6 * HOUR, 360 * 24 * HOUR,
+         _jpl_table("fireball.api", lambda now: {
+             "date-min": str((now - timedelta(days=365)).date())}, parse_fireball),
+         cannot_confirm),
+]

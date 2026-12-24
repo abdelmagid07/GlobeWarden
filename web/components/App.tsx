@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ago, ALL_HAZARDS, getJson, HAZARDS, SEVERITY, SOURCES,
-  type EventCollection, type EventDetail, type Hazard, type SourceStatus, type Version,
+  type EventCollection, type EventDetail, type Hazard, type SourceStatus, type Space, type Version,
 } from "@/lib/hazards";
 import type { View } from "@/lib/earth";
 import type { Focus } from "./Globe";
@@ -26,6 +26,7 @@ export default function App() {
   const [shown, setShown] = useState<Hazard[]>(ALL_HAZARDS);
   const [events, setEvents] = useState<EventCollection | null>(null);
   const [changes, setChanges] = useState<Version[]>([]);
+  const [space, setSpace] = useState<Space | null>(null);
   const [status, setStatus] = useState<SourceStatus[]>([]);
   const [offline, setOffline] = useState(false);
   const [now, setNow] = useState(0);
@@ -37,12 +38,13 @@ export default function App() {
     const controller = new AbortController();
     const load = async () => {
       try {
-        const [e, c, s] = await Promise.all([
+        const [e, c, s, sp] = await Promise.all([
           getJson<EventCollection>(`/api/events?days=${days}`, controller.signal),
           getJson<Version[]>("/api/changes", controller.signal),
           getJson<SourceStatus[]>("/api/status", controller.signal),
+          getJson<Space>("/api/space", controller.signal),
         ]);
-        setEvents(e); setChanges(c); setStatus(s); setOffline(false);
+        setEvents(e); setChanges(c); setStatus(s); setSpace(sp); setOffline(false);
       } catch {
         if (!controller.signal.aborted) setOffline(true);
       }
@@ -82,7 +84,7 @@ export default function App() {
     const storms = all.filter((e) => e.hazard === "storm" && !e.ended);
     const quakes = all.filter((e) => e.hazard === "earthquake" && e.magnitude !== null)
       .sort((a, b) => b.magnitude! - a.magnitude!);
-    return [...storms, ...quakes].slice(0, 5);
+    return [...storms, ...quakes].slice(0, 4);
   }, [events]);
 
   const current = selected && detail?.key === selected ? detail : null;
@@ -107,13 +109,13 @@ export default function App() {
 
       <aside>
         <header>
-          <h1>GlobeWarden</h1>
-          <p>Natural hazards on Earth, as reported now</p>
+          <h1>Heliowatch</h1>
+          <p>Hazards on Earth, and heading for it</p>
         </header>
         <div className="scroll" key={selected ?? "lists"}>
           {selected
             ? <Detail loading={!current} detail={current?.data ?? null} now={now} onClose={close} />
-            : <Lists notable={notable} changes={changes} now={now} onSelect={setSelected}
+            : <Lists notable={notable} changes={changes} space={space} now={now} onSelect={setSelected}
                 period={PERIODS.find(([value]) => value === days)![1]} />}
         </div>
         <footer aria-live="polite" title={checks.join("\n")}>
@@ -121,7 +123,7 @@ export default function App() {
             ? <p className="late">{events ? "Can’t reach the server. Showing the last data received." : "Can’t reach the server. Trying again every minute."}</p>
             : late.length > 0
               ? late.map((s) => <p key={s.source} className="late">{SOURCES[s.source]} is late: {s.last_success ? `last checked ${ago(s.last_success, now)}` : "not checked yet"}</p>)
-              : status.length > 0 && <p>USGS, NASA and GDACS feeds are up to date</p>}
+              : status.length > 0 && <p>All {status.length} agencies’ feeds are up to date</p>}
         </footer>
       </aside>
 

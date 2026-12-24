@@ -1,158 +1,163 @@
-# Natural hazard globe: design doc
+# Heliowatch: design doc
 
 2026-12-23 · Abdel Magid
 
 ## Overview
 
-Natural hazard globe is a live 3D map of storms, floods, wildfires and earthquakes. It collects reports from several public feeds, replays how each event unfolded, shows what is near a chosen location, and estimates the chance of an earthquake there.
+Heliowatch is a live view of hazards on Earth and heading for it: earthquakes, storms, wildfires and floods, plus solar eruptions, asteroids and fireballs. It opens on Earth as seen from space, and zooms out to the solar system.
 
-Hazard feeds show the latest picture and overwrite what came before. The system keeps every version of every report, so it can show how the picture changed.
+Agencies overwrite their reports as they learn more. Heliowatch keeps every version, so it can show how the picture changed. It also checks predictions against what happened: NASA predicts when a solar eruption will reach Earth, and Heliowatch scores each prediction in public.
+
+The rule for what belongs: it can affect people or spacecraft. Everything else is scenery.
 
 ## Goals
 
-- Show each event once, credited to the agency that reported it.
-- Reconstruct what was known about an event at any past moment since polling began.
-- Show active hazards within a chosen distance of any location.
-- Publish earthquake probabilities with a public record of their accuracy.
-- Measure how much the first report of an event can be trusted, and publish the result.
+- Show what is happening on Earth, and what is on its way, in one view that needs no expertise.
+- Say what each event means for people, not only its measurements.
+- Reconstruct what was known at any past moment since polling began.
+- Score NASA's and NOAA's predictions against what happened, and publish the results.
 - Stay useful when a source is slow, down or changed.
 
 ## User experience
 
-- **See** current hazards on the globe.
-- **Focus on a location** and see what is happening nearby. Browser location is requested only on a click, city search is the fallback, and locations are never stored.
-- **Open an event** to see its details, which agency reported it and how the report has changed.
-- **Replay** an event with a slider that shows what was known at each moment.
-- **See it from space** with satellite imagery from before and during a wildfire or storm.
-- **Check the odds** of an earthquake near that location, beside a public record of how accurate past estimates were.
-- **Read the study** of how first reports change over time.
+- **See Earth now**, with live day and night and current hazards.
+- **See what is coming**: eruptions on their way, solar storm forecasts and asteroid passes, with countdowns.
+- **Zoom out** to the solar system and watch an eruption cross space toward Earth.
+- **Visit a world**, starting with Mars and the latest rover photos.
+- **Open an event** to see its source and how the report changed.
+- **Replay** a past event as it was known at each moment.
+- **Check the scorecard** to see how accurate the predictions have been.
 
 ## Data sources
 
-Each hazard comes from one feed, so no event appears twice.
+Each hazard comes from one feed, so no event appears twice. Counts are from December 2026.
 
 | Source | Used for | Known limits |
 | --- | --- | --- |
-| [EONET](https://eonet.gsfc.nasa.gov/docs/v3) | Storms, wildfires, icebergs | [Newest earthquake is from September 2018](https://eonet.gsfc.nasa.gov/api/v3/events?category=earthquakes&status=all&limit=5); [locations and extents are approximate](https://eonet.gsfc.nasa.gov/what-is-eonet) |
-| [USGS](https://earthquake.usgs.gov/earthquakes/feed/v1.0/geojson.php) | Live earthquakes, updated every minute; past earthquakes for the forecast | Earthquakes only |
-| [GDACS](https://www.gdacs.org) | Floods | Searches appear to stop at 100 results, so the poller requests short date ranges |
+| [USGS](https://earthquake.usgs.gov/earthquakes/feed/v1.0/geojson.php) | Earthquakes | An earthquake's ID can change |
+| [EONET](https://eonet.gsfc.nasa.gov/docs/v3) | Storms, wildfires, icebergs | Times for events taken from GDACS are 5 hours early; withdrawals can't be confirmed |
+| [GDACS](https://www.gdacs.org) | Floods | Searches appear to stop at 100 results |
+| [NASA DONKI](https://api.nasa.gov) | Solar eruptions, arrival predictions, shocks that arrived | Needs a free key; at most 60 days per request |
+| [NOAA SWPC](https://services.swpc.noaa.gov) | Solar flares; geomagnetic activity, predicted and observed | The flare feed covers 7 days |
+| [NASA JPL](https://ssd-api.jpl.nasa.gov) | Asteroid passes, possible impacts, fireballs | Most asteroid sizes are estimates |
 
-The feeds overlap because they republish each other. In a December 2026 sample covering about 30 days, 587 of EONET's 608 wildfires and all 19 of its floods linked to GDACS, and 99 of 100 GDACS earthquakes credited USGS's earthquake center. Floods come straight from GDACS because EONET's start times were 5 hours earlier for 18 of those 19.
-
-In an [October 2026 sample](https://eonet.gsfc.nasa.gov/api/v3/events?status=open&days=30&limit=200), only EONET's storms and icebergs had movement tracks. Each wildfire was a single point, so replay will be richest for storms.
+These also returned live data in a first test, and are for later phases: [JPL Horizons](https://ssd.jpl.nasa.gov/horizons/) for planet and spacecraft positions, [NASA's Deep Space Network](https://eyes.nasa.gov/dsn/dsn.html) for which spacecraft are in contact, and raw photos from the Perseverance and Curiosity rovers.
 
 ## System design
 
-Pollers save every version of every report, and the globe and forecast read from that history.
+Pollers save every version of every report. The views and the scorecard read from that history.
 
 ```mermaid
 flowchart TD
-    EONET["<b>EONET</b><br/>Storms, fires, ice"] --> Pollers
-    USGS["<b>USGS</b><br/>Earthquakes, live and past"] --> Pollers
-    GDACS["<b>GDACS</b><br/>Floods"] --> Pollers
-    Pollers["<b>Pollers</b><br/>Check each feed on a timer"] --> Health["<b>Feed health</b><br/>Public status page"]
-    Pollers --> Observations["<b>Observations</b><br/>Every version, never edited"]
+    Earth["<b>Earth feeds</b><br/>USGS, EONET, GDACS"] --> Pollers
+    Space["<b>Space feeds</b><br/>DONKI, NOAA, JPL"] --> Pollers
+    Pollers["<b>Pollers</b><br/>Check each feed on a timer"] --> Observations["<b>Observations</b><br/>Every version, never edited"]
     Observations --> Events["<b>Events</b><br/>Current state of each event"]
-    Observations --> Forecast["<b>Earthquake forecast</b><br/>Odds by area, with scores"]
-    Events --> Globe["<b>Globe</b><br/>Location focus, replay slider, earthquake odds"]
-    Forecast --> Globe
+    Observations --> Scores["<b>Scorecard</b><br/>Predictions against outcomes"]
+    Events --> API["<b>API</b><br/>Read-only"]
+    Scores --> API
+    API --> Views["<b>Views</b><br/>Earth, solar system, Mars"]
 ```
 
-The pollers and forecast run in Python, with FastAPI serving the data. Storage is Postgres with PostGIS, and the front end is Next.js with MapLibre.
+The pollers and API run in Python with FastAPI. Storage is Postgres with PostGIS. The front end is Next.js, with MapLibre for Earth and WebGL for the sky. The solar system view will use Three.js.
 
 ### Data model
 
 | Table | Holds | Key rule |
 | --- | --- | --- |
-| `feed_runs` | Each check of a source: time, result, delay, error | Failed checks are recorded too |
-| `observations` | Each version of each report, with location, original agency and raw data | Rows are added, never edited; a new row only when the report changed or was withdrawn |
-| `events` | One row per event, with its latest state | Keeps the first ID the feed gave it, plus any later ones, since USGS can change an earthquake's ID; what the map shows can be rebuilt from `observations` |
-| `forecasts` | Area, time window, magnitude, probability, model | Saved before the outcome is known |
+| `feed_runs` | Each check of a feed: time, result, error | Failed checks are recorded too |
+| `observations` | Each version of each report, with raw data | Rows are added, never edited; the database refuses changes |
+| `events` | One row per event, with its latest state | What the views show can be rebuilt from `observations` |
+| `scores` | One row per scored prediction: predicted, actual, error | Uses only predictions made before the outcome; not built yet |
+
+Events in space have no location on Earth, so location is optional.
 
 ### Withdrawn reports
 
-Feeds sometimes drop a report without saying so. When a report disappears, the poller adds a "no longer listed" observation so that replay shows it going away. It does this only if the report is missing from two complete checks, is recent enough that the feed should list it, and a direct lookup confirms it is gone. EONET's lookup can't confirm this, so its reports are never marked withdrawn.
+A report is marked withdrawn only if it is missing from two complete checks, is recent enough that the feed should list it, and a direct lookup confirms it is gone. Feeds that can't confirm this never produce withdrawals. JPL does confirm when it rules out an asteroid's possible impacts, so that good news is recorded.
+
+### Scoring predictions
+
+| Prediction | Made by | Outcome |
+| --- | --- | --- |
+| When an eruption reaches Earth | NASA | The shock measured by spacecraft near Earth |
+| Geomagnetic activity for each 3-hour slot, up to 3 days ahead | NOAA | The observed value for that slot |
+
+- Each prediction is scored using the last version made before the outcome, and also by how far ahead it was made.
+- Misses count: an eruption that was predicted to arrive and never did, and a shock nobody predicted.
+- Results are compared with a simple baseline, such as assuming every eruption takes the average travel time.
+
+NASA's archive holds older predictions, so the scorecard doesn't have to start from zero. The archive may have been edited since, so scores from it are shown separately from scores of predictions Heliowatch saved itself. NASA also runs a [CME scoreboard](https://kauai.ccmc.gsfc.nasa.gov/CMEscoreboard/) for researchers. Heliowatch aims at everyone else.
 
 ### Replaying history
 
-Every observation stores two times: when the event happened and when the app learned about it. Replay uses the second, so it can only go back to the day polling starts. That makes the pollers the first thing to deploy.
-
-### Satellite views
-
-Clicking a wildfire or storm shows satellite imagery from before and during it, synced to the replay slider.
-
-EONET's API has a [layers endpoint](https://eonet.gsfc.nasa.gov/docs/v3) that lists imagery services for each hazard category. For wildfires, it lists [true-color layers from the MODIS and VIIRS instruments](https://eonet.gsfc.nasa.gov/api/v3/layers/wildfires), served by NASA's GIBS.
-
-The imagery has not been tested yet. Clouds or low resolution could make some events look poor, so events without a clear image fall back to the map alone. This feature comes last.
-
-### Forecasting earthquakes
-
-The forecast gives a probability for an area and time window, never a predicted time and place. It starts with a baseline: how often earthquakes of that size have happened there. A second model then adds recent activity, because earthquakes cluster, and has to beat the baseline to be kept. Both are compared with ETAS, the standard statistical model of earthquake clustering.
-
-Each forecast is saved with its model version before its time window opens, and never edited. Once the window closes and the earthquake reports have settled, it is scored and added to a public scorecard. The scorecard shows every forecast, including the misses, and says so if ETAS wins.
-
-The page labels the forecast as an experiment, not a safety tool, and links to official alerts.
-
-### Studying first reports
-
-The study asks how far the first report of an event is from the settled one, and how long it takes to settle. It covers location, magnitude, reporting delay and withdrawals.
-
-It starts with earthquakes, because USGS [keeps older versions](https://earthquake.usgs.gov/fdsnws/event/1/) of its reports, so past years can be studied without waiting for the pollers. The pollers' own history then extends it to storms, wildfires and floods.
-
-Magnitude alone may not be interesting: in a check of 12 recent earthquakes, USGS's own magnitude never changed after its first report. A pilot on about 500 earthquakes decides which measures are worth a full study.
+Every observation stores when the event happened and when the app learned about it. Replay uses the second, so it can only go back to the day polling started.
 
 ### Handling feed failures
 
-Each source is polled separately, so one failure doesn't block the others. When a source is down, the globe keeps showing its last saved data marked with its age, and the feed health page shows the outage.
+Each feed is polled separately, so one failure doesn't block the others. A failing feed is retried after 1 minute, then 2, 4 and so on, up to its normal interval. The site keeps showing saved data and says which source is late.
 
 ## Alternatives considered
 
 | Decision | Alternative | Why not |
 | --- | --- | --- |
+| Score NASA's and NOAA's predictions | Build an earthquake forecast | Solar predictions have clear outcomes within days, and few people have seen them scored |
+| Track only what affects people or spacecraft | Track every space event | Without a rule, the project has no end |
 | Poll straight into Postgres | A Kafka streaming pipeline | The data volume is small, and it adds services to run without a clear benefit |
-| Keep every version of a report | Update one row per event | Replay would be impossible, and bad source data couldn't be traced |
-| Use one feed per hazard | Match reports across feeds | The feeds mostly republish the same reports, so there is little to match; this can be revisited if an independent source is added |
-| Give earthquake probabilities | Predict the next event | Nobody can reliably predict an earthquake's time and place |
+| Keep every version of a report | Update one row per event | Replay and scoring would be impossible |
+| Use one feed per hazard | Match reports across feeds | The Earth feeds mostly republish the same reports |
 
 ## Build plan
 
-Each phase ends with a working release, and later phases don't block earlier ones.
+Each phase ends with a working release.
 
 | Phase | Build | Done when |
 | --- | --- | --- |
-| 1. Collect and show | EONET, USGS and GDACS pollers, version history, basic globe | Pollers run for a week, and any failed check is recorded |
-| 2. Location focus | Location button, city search, nearby list | A visitor can see everything within a chosen distance |
-| 3. Replay | Timeline slider, saved replay as the opening view | One event replays start to finish |
-| 4. Forecast | Baseline, second model, ETAS comparison, public scorecard | All three models are scored on earthquakes they were not built from, and live forecasts are being saved |
-| 5. First-report study | Pilot, full analysis, published write-up | The findings are public and can be reproduced from the published code and data |
-| 6. Satellite views | Before and during imagery, synced to the slider | One wildfire and one storm show imagery, and events without it fall back to the map |
+| 1. Collect and show Earth | All pollers, version history, satellite globe, list of what is coming | Pollers run for a week with every failed check recorded |
+| 2. Go online | Cloud host, public address, backups | Anyone can open it, and polling no longer depends on a laptop |
+| 3. Solar system view | Zoom out from Earth; planets, eruptions and asteroids in their real directions | A visitor can follow an eruption from the Sun to Earth |
+| 4. Scorecard | Scores for both kinds of prediction, with baselines | Past and live predictions are scored on a public page |
+| 5. Mars | Mars globe, latest rover photos, eruptions predicted to reach Mars | A visitor can go from Earth to today's Mars photos |
+| 6. Replay | Timeline slider | One solar storm replays from eruption to arrival |
 
-### First steps
+Monitoring with Prometheus and Grafana follows once the public parts work.
 
-- [x] Check GDACS's feed format and how often it overlaps with EONET and USGS
-- [x] Create the database tables
-- [ ] Deploy the EONET, USGS and GDACS pollers
-- [x] Put the first events on a globe
-- [ ] Run the first-report pilot on about 500 past earthquakes
+### Next steps
+
+- [x] Poll the Earth feeds
+- [x] Poll the solar, asteroid and fireball feeds
+- [x] Show Earth from space, with what is on its way
+- [ ] Get a NASA key, and test scoring on a year of past predictions
+- [ ] Choose a host
+- [ ] Prototype the zoom from Earth to the solar system
+
+## Later ideas
+
+- **What it means for you:** the chance of seeing an aurora tonight from your city, and hazards nearby. Locations are never stored.
+- **Who's talking:** live contacts between NASA's antennas and distant spacecraft, with how long the signal takes.
+- **Alerts** for big events, such as a strong solar storm arriving.
+- **First-report study:** how much the first report of an event can be trusted.
+- **More worlds:** the Moon, then Jupiter and Saturn, as places to visit rather than sources of hazards.
 
 ## Success measures
 
-- **History:** any event can be replayed from its first saved report, including changes and withdrawals.
-- **Forecast:** events given a 10% chance happen about 10% of the time, and the second model has a better log score than the baseline on the same earthquakes. The ETAS comparison is published either way.
-- **Study:** it reports a clear answer with its uncertainty, even if the answer is that first reports barely change.
-- **Reliability:** a source outage never takes down the globe, and every outage appears on the feed health page.
-- **First impression:** from phase 3, the globe opens on a saved replay, so it is clear and interesting even on a quiet day.
+- **Clarity:** someone with no background can say what is on its way to Earth within 10 seconds.
+- **Scorecard:** every prediction is scored, including misses, and compared with a baseline.
+- **History:** any event can be replayed from its first saved version.
+- **Reliability:** one source going down never takes down the site, and visitors can see which source is late.
 
 ## Risks
 
 | Risk | Response |
 | --- | --- |
-| A feed cuts off its results and events are missed | Request short date ranges, and record a check that hits the limit as incomplete |
-| A feed goes down or changes format | Keep showing saved data, marked with its age |
-| The forecast is mistaken for a warning | Show probabilities only, with the experiment label and official links |
-| The project grows too large | Finish each phase before starting the next; satellite views are the first thing to cut |
+| The project grows too large | Finish each phase first; apply the rule for what belongs |
+| Eruptions can't be matched reliably to arrivals | Test on past data before building the scorecard; fall back to scoring NOAA's predictions, which need no matching |
+| People mistake it for an official warning service | Link to the official source for every event, and say so on the site |
+| Quiet weeks with little to see | Offer replays of past storms |
+| A feed changes format | Record the check as incomplete and keep showing saved data |
 
 ## Open questions
 
-- What area size and magnitude cutoff give the earthquake forecast enough past events to work from?
-- How long do earthquake reports take to settle, so that forecasts are scored on final data?
+- How often does NASA link an eruption to the shock it caused? Scoring depends on it.
+- How should sizes and distances be shown, when true scale would make everything invisible?
+- Do the rover photo feeds allow regular automated use?

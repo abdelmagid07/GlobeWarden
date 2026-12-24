@@ -9,6 +9,7 @@ import psycopg
 
 from hazard.db import connect, migrate
 from hazard.feeds import FEEDS, Feed
+from hazard.space import SPACE_FEEDS
 from hazard.store import save_reports, withdraw_missing
 
 log = logging.getLogger("poller")
@@ -49,12 +50,15 @@ def poll_forever(feed: Feed, stop: threading.Event) -> None:
     while not stop.is_set():
         try:
             with connect() as conn, httpx.Client(
-                timeout=60, follow_redirects=True, headers={"User-Agent": "hazard-globe/0.1"}
+                timeout=60, follow_redirects=True, headers={"User-Agent": "heliowatch/0.1"}
             ) as client:
+                failures = 0
                 while not stop.is_set():
-                    status = run_once(conn, client, feed)
+                    failures = failures + 1 if run_once(conn, client, feed) == "error" else 0
                     wait = feed.every.total_seconds()
-                    stop.wait(min(wait, RETRY_SECONDS) if status == "error" else wait)
+                    if failures:  # retry after 1 minute, then 2, 4, 8... up to the usual wait
+                        wait = min(wait, RETRY_SECONDS * 2 ** min(failures - 1, 10))
+                    stop.wait(wait)
         except psycopg.Error as e:  # can't record this one: the database itself is down
             log.error("%s lost the database: %r", feed.name, e)
             stop.wait(5)
@@ -68,7 +72,8 @@ def main() -> None:
     stop = threading.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())
-    threads = [threading.Thread(target=poll_forever, args=(f, stop), name=f.name) for f in FEEDS]
+    threads = [threading.Thread(target=poll_forever, args=(f, stop), name=f.name)
+               for f in FEEDS + SPACE_FEEDS]
     for t in threads:
         t.start()
     for t in threads:
