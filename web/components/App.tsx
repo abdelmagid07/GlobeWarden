@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  ago, ALL_HAZARDS, getJson, HAZARDS, SOURCES,
+  ago, ALL_HAZARDS, getJson, HAZARDS, SEVERITY, SOURCES,
   type EventCollection, type EventDetail, type Hazard, type SourceStatus, type Version,
 } from "@/lib/hazards";
 import type { View } from "@/lib/earth";
@@ -82,7 +82,7 @@ export default function App() {
     const storms = all.filter((e) => e.hazard === "storm" && !e.ended);
     const quakes = all.filter((e) => e.hazard === "earthquake" && e.magnitude !== null)
       .sort((a, b) => b.magnitude! - a.magnitude!);
-    return [...storms, ...quakes].slice(0, 6);
+    return [...storms, ...quakes].slice(0, 5);
   }, [events]);
 
   const current = selected && detail?.key === selected ? detail : null;
@@ -95,12 +95,20 @@ export default function App() {
   const toggle = (h: Hazard) =>
     setShown((s) => (s.includes(h) ? s.filter((x) => x !== h) : [...s, h]));
 
+  const late = status.filter((s) => s.late);
+  const checks = status.map((s) =>
+    `${SOURCES[s.source]}: ${s.last_success ? `checked ${ago(s.last_success, now)}` : "not checked yet"}`);
+
   return (
     <main>
+      <div className="stage">
+        <Globe events={events} shown={shown} view={view} focus={focus} onSelect={setSelected} />
+      </div>
+
       <aside>
         <header>
           <h1>GlobeWarden</h1>
-          <p>Natural hazards around the world, and how the reports about them change.</p>
+          <p>Natural hazards on Earth, as reported now</p>
         </header>
         <div className="scroll" key={selected ?? "lists"}>
           {selected
@@ -108,38 +116,41 @@ export default function App() {
             : <Lists notable={notable} changes={changes} now={now} onSelect={setSelected}
                 period={PERIODS.find(([value]) => value === days)![1]} />}
         </div>
-        <footer aria-live="polite">
+        <footer aria-live="polite" title={checks.join("\n")}>
           {offline
             ? <p className="late">{events ? "Can’t reach the server. Showing the last data received." : "Can’t reach the server. Trying again every minute."}</p>
-            : status.map((s) => (
-              <p key={s.source} className={s.late ? "late" : undefined}>
-                {SOURCES[s.source]}<span>{s.last_success ? `checked ${ago(s.last_success, now)}` : "not checked yet"}{s.late && ", late"}</span>
-              </p>
-            ))}
+            : late.length > 0
+              ? late.map((s) => <p key={s.source} className="late">{SOURCES[s.source]} is late: {s.last_success ? `last checked ${ago(s.last_success, now)}` : "not checked yet"}</p>)
+              : status.length > 0 && <p>USGS, NASA and GDACS feeds are up to date</p>}
         </footer>
       </aside>
 
-      <div className="stage">
-        <Globe events={events} shown={shown} view={view} focus={focus} onSelect={setSelected} />
-      </div>
-
       <div className="toolbar">
-        <div className="hazards" role="group" aria-label="Hazards shown">
+        <div role="group" aria-label="Hazards shown">
           {ALL_HAZARDS.map((h) => (
-            <button key={h} aria-pressed={shown.includes(h)} onClick={() => toggle(h)}>
-              <Symbol hazard={h} />{HAZARDS[h].label}<span>{events ? counts[h].toLocaleString() : ""}</span>
+            <button key={h} aria-pressed={shown.includes(h)} onClick={() => toggle(h)}
+              title={events ? `${counts[h].toLocaleString()} shown` : undefined}>
+              <Symbol hazard={h} />{HAZARDS[h].label}
             </button>
           ))}
         </div>
-        <label>Past
-          <select value={days} onChange={(e) => setDays(Number(e.target.value))}>
-            {PERIODS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-        </label>
-        <div className="views" role="group" aria-label="Earth view">
-          {VIEWS.map(([value, label, hint]) => (
-            <button key={value} title={hint} aria-pressed={view === value} onClick={() => setView(value)}>{label}</button>
+        <ol className="scale" aria-label="Earthquake colors by magnitude">
+          {SEVERITY.map((q, i) => (
+            <li key={q.from} title={q.label} style={{ borderColor: q.color }}>
+              {i === 0 ? "M <2.5" : `${q.from}${i === SEVERITY.length - 1 ? "+" : ""}`}
+              <span className="sr-only">: {q.label}</span>
+            </li>
           ))}
+        </ol>
+        <div className="end">
+          <select aria-label="Time period" value={days} onChange={(e) => setDays(Number(e.target.value))}>
+            {PERIODS.map(([value, label]) => <option key={value} value={value}>Past {label}</option>)}
+          </select>
+          <div role="group" aria-label="Earth view" className="views">
+            {VIEWS.map(([value, label, hint]) => (
+              <button key={value} title={hint} aria-pressed={view === value} onClick={() => setView(value)}>{label}</button>
+            ))}
+          </div>
         </div>
       </div>
     </main>

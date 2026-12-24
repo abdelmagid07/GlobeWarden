@@ -1,17 +1,29 @@
 // Each hazard has its own shape as well as a color. The same 24x24 paths draw the
-// symbols on the globe and in the toolbar.
+// symbols on the globe and in the interface.
 export const HAZARDS = {
-  earthquake: { label: "Earthquakes", one: "Earthquake", color: "#ffd84d",
-    path: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M12 6a6 6 0 1 1 0 12a6 6 0 0 1 0-12z" },
-  wildfire: { label: "Wildfires", one: "Wildfire", color: "#ff6a3d",
-    path: "M12.500 1.500c.5 4.500 6.500 6.500 6.500 13a7 7 0 0 1-14 0c0-3 1.400-4.800 3-6.500c.2 1.800.9 2.900 2 3.500c-.4-3.600.4-7 2.500-10z" },
-  storm: { label: "Storms", one: "Storm", color: "#ff9ff3",
+  earthquake: { label: "Earthquakes", one: "Earthquake", color: "#ffa629",
+    path: "M12 2L22 12L12 22L2 12z M12 5.500L5.500 12L12 18.500L18.500 12z" },
+  wildfire: { label: "Wildfires", one: "Wildfire", color: "#ff7847",
+    path: "M12 2L17.500 9.500L19 15L15.500 21.500H8.500L5 15L7.500 10.500L9.500 13z" },
+  storm: { label: "Storms", one: "Storm", color: "#f1f4ff",
     path: "M12 7a5 5 0 1 0 0 10a5 5 0 0 0 0-10z M12 10a2 2 0 1 1 0 4a2 2 0 0 1 0-4z M7 12C6.500 6 11 2.500 19 3C15.500 4 13.500 5.200 12.500 7.200z M17 12C17.500 18 13 21.500 5 21C8.500 20 10.500 18.800 11.500 16.800z" },
-  flood: { label: "Floods", one: "Flood", color: "#5cc8ff",
-    path: "M2 8c3-3.500 5-3.500 7-1.500s4 2 6 0s4-2 7 1v3.500c-3-3-5-3-7-1s-4 2-6 0s-4-2-7 1.500z M2 16c3-3.500 5-3.500 7-1.500s4 2 6 0s4-2 7 1v3.500c-3-3-5-3-7-1s-4 2-6 0s-4-2-7 1.500z" },
-  iceberg: { label: "Icebergs", one: "Iceberg", color: "#ffffff",
+  flood: { label: "Floods", one: "Flood", color: "#4fb4ff",
+    path: "M2 8L7 4L12 8L17 4L22 8V11.500L17 7.500L12 11.500L7 7.500L2 11.500z M2 16L7 12L12 16L17 12L22 16V19.500L17 15.500L12 19.500L7 15.500L2 19.500z" },
+  iceberg: { label: "Icebergs", one: "Iceberg", color: "#b5e4f5",
     path: "M2.500 13L9 3l4 5.500l2.500-2.500L21.500 13z M5 15.500h14L15 21.500H9z" },
 } as const;
+
+// What a quake of each size can typically do, following USGS's general descriptions.
+// Actual damage also depends on depth, distance and buildings.
+export const SEVERITY = [
+  { from: -10, label: "Rarely felt", color: "#8c9bab" },
+  { from: 2.5, label: "Often felt", color: "#efe3a4" },
+  { from: 4.5, label: "Can cause damage", color: "#ffa629" },
+  { from: 6, label: "Can be destructive", color: "#ff4b2b" },
+  { from: 7, label: "Major", color: "#d767ff" },
+] as const;
+export const severity = (magnitude: number | null) =>
+  SEVERITY.findLast((s) => (magnitude ?? -10) >= s.from) ?? SEVERITY[0];
 
 export type Hazard = keyof typeof HAZARDS;
 export const ALL_HAZARDS = Object.keys(HAZARDS) as Hazard[];

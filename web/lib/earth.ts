@@ -26,13 +26,16 @@ export function subsolarPoint(time: number): { lng: number; lat: number } {
 }
 
 /**
- * A longitude to open on: the sunrise or sunset line, whichever is further from
- * the middle of the Pacific, so there is land and city light to look at.
+ * A longitude to open on: near the sunrise or sunset line, away from the empty
+ * middle of the Pacific, and with the Moon in view if it can be.
  */
-export function openingLongitude(time: number): number {
+export function openingLongitude(time: number, moonInView: (lng: number) => boolean): number {
   const fromPacific = (lng: number) => Math.abs((((lng + 160) % 360) + 540) % 360 - 180);
   const { lng } = subsolarPoint(time);
-  return fromPacific(lng + 70) > fromPacific(lng - 70) ? lng + 70 : lng - 70;
+  const score = (offset: number) => fromPacific(lng + offset) / 180
+    + (moonInView(lng + offset) ? 0.4 : 0) - Math.abs(Math.abs(offset) - 68) / 60;
+  const offsets = Array.from({ length: 16 }, (_, i) => 48 + i * 2).flatMap((o) => [o, -o]);
+  return lng + offsets.reduce((best, o) => (score(o) > score(best) ? o : best));
 }
 
 /** Where the sun is, seen from above a point: compass direction, and degrees away from overhead. */

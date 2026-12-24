@@ -5,7 +5,8 @@ import { useEffect, useRef, useState } from "react";
 import {
   DAY, liveTiles, loadLiveTile, LOCAL_DAY, LOCAL_NIGHT, LOCAL_ZOOM, MAX_ZOOM, NIGHT, openingLongitude, sunFrom, type View,
 } from "@/lib/earth";
-import { cleanTitle, HAZARDS, measure, type EventCollection, type EventProperties, type Hazard } from "@/lib/hazards";
+import { createSky, moonInView, type SkyView } from "@/lib/sky";
+import { cleanTitle, HAZARDS, measure, SEVERITY, type EventCollection, type EventProperties, type Hazard } from "@/lib/hazards";
 
 export type Focus = { key: string; at: [number, number]; track: [number, number][] };
 type Props = {
@@ -18,13 +19,25 @@ type Props = {
 type Expression = maplibregl.ExpressionSpecification;
 
 const EMPTY: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
-const EVENT_LAYERS = ["quakes", "symbols"];
+const EVENT_LAYERS = ["quakes", "symbols", "specks"];
+const SIDE = 360; // width of the text column on wide screens
 const NASA = '<a href="https://earthdata.nasa.gov/gibs" target="_blank">NASA GIBS</a>';
 const english: Expression = ["coalesce", ["get", "name:en"], ["get", "name:latin"], ["get", "name"]];
 
-// Magnitude is logarithmic, so circles grow faster toward the top.
-const quakeSize: Expression = ["interpolate", ["linear"], ["coalesce", ["get", "magnitude"], 0],
-  1, 1, 2.5, 1.8, 4, 3.5, 5, 6, 6, 11, 7, 18, 8, 28];
+const magnitude: Expression = ["coalesce", ["get", "magnitude"], 0];
+const bySeverity = (value: (s: (typeof SEVERITY)[number], i: number) => string) => ["step", magnitude,
+  value(SEVERITY[0], 0), ...SEVERITY.slice(1).flatMap((s, i) => [s.from, value(s, i + 1)])] as unknown as Expression;
+// Below this, thousands of quakes are drawn as plain specks.
+const SPECK = 4;
+const isQuake: Expression = ["==", ["get", "hazard"], "earthquake"];
+const filters = (shown: Hazard[]): Record<string, Expression> => {
+  const visible: Expression = ["in", ["get", "hazard"], ["literal", shown]];
+  return {
+    specks: ["all", isQuake, ["<", magnitude, SPECK], visible],
+    quakes: ["all", isQuake, [">=", magnitude, SPECK], visible],
+    symbols: ["all", ["!", isQuake], visible],
+  };
+};
 
 const VIEWS: View[] = ["live", "day", "night"];
 
@@ -66,7 +79,7 @@ function buildStyle(view: View): maplibregl.StyleSpecification {
       focus: { type: "geojson", data: EMPTY },
     },
     layers: [
-      { id: "space", type: "background", paint: { "background-color": "#070b14" } },
+      { id: "space", type: "background", paint: { "background-color": "#05080f" } },
       ...views.flatMap((v) => v.layers),
       { id: "borders", type: "line", source: "places", "source-layer": "boundary",
         filter: ["all", ["==", ["get", "admin_level"], 2], ["!=", ["get", "maritime"], 1]],
@@ -75,21 +88,19 @@ function buildStyle(view: View): maplibregl.StyleSpecification {
       place("cities", ["all", ["==", ["get", "class"], "city"], ["<=", ["coalesce", ["get", "rank"], 99], 7]], 4, 9, 12, "Noto Sans Regular"),
       { id: "track", type: "line", source: "track", layout: { "line-cap": "round", "line-join": "round" },
         paint: { "line-color": HAZARDS.storm.color, "line-width": 2, "line-dasharray": [1, 2] } },
-      { id: "quakes", type: "circle", source: "events", filter: ["==", ["get", "hazard"], "earthquake"],
-        layout: { "circle-sort-key": ["coalesce", ["get", "magnitude"], 0] },
-        paint: {
-          "circle-radius": quakeSize, "circle-color": HAZARDS.earthquake.color,
-          // Small quakes are solid specks; larger ones are rings you can see the ground through.
-          "circle-opacity": ["interpolate", ["linear"], ["coalesce", ["get", "magnitude"], 0], 2.5, 0.75, 5, 0.18],
-          "circle-stroke-color": HAZARDS.earthquake.color,
-          "circle-stroke-width": ["interpolate", ["linear"], ["coalesce", ["get", "magnitude"], 0], 2.5, 0, 4, 1, 6, 2],
-        } },
-      { id: "symbols", type: "symbol", source: "events", filter: ["!=", ["get", "hazard"], "earthquake"],
+      { id: "specks", type: "circle", source: "events", filter: filters([]).specks,
+        paint: { "circle-radius": ["interpolate", ["linear"], magnitude, 1, 0.9, 4, 2],
+          "circle-color": bySeverity((q) => q.color), "circle-opacity": 0.85 } },
+      { id: "quakes", type: "symbol", source: "events", filter: filters([]).quakes,
+        layout: { "icon-image": bySeverity((_, n) => `quake-${n}`), "symbol-sort-key": magnitude,
+          "icon-allow-overlap": true, "icon-ignore-placement": true,
+          "icon-size": ["interpolate", ["linear"], magnitude, 4, 0.26, 5, 0.42, 6, 0.7, 7, 1.05, 8, 1.6] } },
+      { id: "symbols", type: "symbol", source: "events", filter: filters([]).symbols,
         layout: { "icon-image": ["get", "hazard"], "icon-allow-overlap": true, "icon-ignore-placement": true,
-          "icon-size": ["match", ["get", "hazard"], "storm", 1.35, "wildfire", 0.8, 0.95] },
+          "icon-size": ["match", ["get", "hazard"], "storm", 1.25, "wildfire", 0.65, 0.8] },
         paint: { "icon-opacity": ["case", ["get", "ended"], 0.6, 1] } },
-      { id: "focus", type: "circle", source: "focus",
-        paint: { "circle-radius": 24, "circle-opacity": 0, "circle-stroke-color": "#fff", "circle-stroke-width": 1.5 } },
+      { id: "focus", type: "symbol", source: "focus",
+        layout: { "icon-image": "focus", "icon-allow-overlap": true, "icon-ignore-placement": true } },
     ],
   };
 }
@@ -108,8 +119,36 @@ function drawSymbol(hazard: Hazard): ImageData {
   return context.getImageData(0, 0, 56, 56);
 }
 
+function draw(size: number, paint: (context: OffscreenCanvasRenderingContext2D) => void): ImageData {
+  const context = new OffscreenCanvas(size, size).getContext("2d")!;
+  paint(context);
+  return context.getImageData(0, 0, size, size);
+}
+
+/** An earthquake: a sharp diamond in its severity color, clear enough to see the ground through. */
+const drawQuake = (color: string) => draw(96, (c) => {
+  const diamond = (r: number) => { c.beginPath(); c.moveTo(48, 48 - r); c.lineTo(48 + r, 48); c.lineTo(48, 48 + r); c.lineTo(48 - r, 48); c.closePath(); };
+  diamond(38);
+  c.fillStyle = `${color}38`; c.fill();
+  c.lineWidth = 9; c.strokeStyle = "#00000090"; c.stroke();
+  c.lineWidth = 5; c.strokeStyle = color; c.stroke();
+  diamond(9);
+  c.fillStyle = color; c.fill();
+});
+
+/** The selected event: four corner marks around it. */
+const drawFocus = () => draw(128, (c) => {
+  c.lineWidth = 3; c.strokeStyle = "#fff"; c.translate(64, 64);
+  for (let i = 0; i < 4; i++) {
+    c.beginPath(); c.moveTo(-56, -38); c.lineTo(-56, -56); c.lineTo(-38, -56); c.stroke();
+    c.rotate(Math.PI / 2);
+  }
+});
+
 export default function Globe({ events, shown, view, focus, onSelect }: Props) {
   const box = useRef<HTMLDivElement>(null);
+  const skyCanvas = useRef<HTMLCanvasElement>(null);
+  const skyLabels = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<maplibregl.Map | null>(null);
   const [failed, setFailed] = useState(false);
   const select = useRef(onSelect);
@@ -120,28 +159,65 @@ export default function Globe({ events, shown, view, focus, onSelect }: Props) {
     maplibregl.setWorkerUrl("/maplibre/maplibre-gl-worker.mjs");
     maplibregl.addProtocol("live", loadLiveTile);
     const { clientWidth, clientHeight } = box.current!;
+    // On wide screens the globe is centered in the space beside the text.
+    const left = clientWidth > 760 ? SIDE : 0;
+    const bottom = clientWidth > 760 ? 40 : 0;
+    const globeSize = 0.4 * Math.min(clientWidth - left, clientHeight - bottom);
+    const startZoom = 2 + Math.log2((2 * globeSize) / 540);
+    const middle = { x: (clientWidth + left) / 2, y: (clientHeight - bottom) / 2, globe: globeSize };
+    const now = new Date();
+    const lng = openingLongitude(now.getTime(), (l) =>
+      moonInView({ lng: l, lat: 18, ...middle }, clientWidth, clientHeight, left, now));
     let m: maplibregl.Map;
     try {
       m = new maplibregl.Map({
         container: box.current!,
         style: buildStyle(firstView.current),
-        center: [openingLongitude(Date.now()), 18],
-        zoom: 2 + Math.log2((0.88 * Math.min(clientWidth, clientHeight)) / 540),
+        center: [lng, 18],
+        zoom: startZoom,
         minZoom: 0,
         maxZoom: MAX_ZOOM + 1,
-        attributionControl: { compact: false },
+        dragRotate: false,
+        pitchWithRotate: false,
+        attributionControl: false,
       });
     } catch {
       setFailed(true); // no WebGL2
       return;
     }
-    m.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+    m.touchZoomRotate.disableRotation();
+    m.touchPitch.disable();
+    m.keyboard.disableRotation();
+    m.setPadding({ top: 0, right: 0, left, bottom });
+    m.addControl(new maplibregl.AttributionControl({ compact: true,
+      customAttribution: "Planets: Solar System Scope" }), "top-right");
+    // Show the credits for a few seconds, then fold them behind the info button.
+    const foldCredits = setTimeout(() =>
+      box.current?.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show"), 6000);
+
+    let sky: ReturnType<typeof createSky> = null;
+    try {
+      sky = createSky(skyCanvas.current!, skyLabels.current!);
+    } catch (e) {
+      console.warn("The sky can’t be drawn", e); // the globe still works over black
+    }
+    const drawSky = () => {
+      const center = m.getCenter();
+      const { x, y } = m.project(center);
+      const view: SkyView = { lng: center.lng, lat: center.lat, x, y, globe: globeSize * 2 ** (m.getZoom() - startZoom) };
+      sky?.draw(view);
+    };
+    m.on("move", drawSky);
+    m.on("resize", drawSky);
+    drawSky();
 
     m.on("style.load", () => {
       m.setSky({ "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 0, 0.22, 4, 0.22, 6, 0] });
       for (const hazard of ["wildfire", "storm", "flood", "iceberg"] as const) {
         m.addImage(hazard, drawSymbol(hazard), { pixelRatio: 2.4 });
       }
+      SEVERITY.forEach((q, i) => m.addImage(`quake-${i}`, drawQuake(q.color), { pixelRatio: 2 }));
+      m.addImage("focus", drawFocus(), { pixelRatio: 2 });
       setMap(m);
     });
 
@@ -189,10 +265,12 @@ export default function Globe({ events, shown, view, focus, onSelect }: Props) {
       stop();
       cancelAnimationFrame(frame);
       clearInterval(moveSun);
+      clearTimeout(foldCredits);
       window.removeEventListener("pointerdown", stop);
       window.removeEventListener("wheel", stop);
       window.removeEventListener("keydown", stop);
       setMap(null);
+      sky?.close();
       m.remove();
     };
   }, []);
@@ -229,9 +307,7 @@ export default function Globe({ events, shown, view, focus, onSelect }: Props) {
 
   useEffect(() => {
     if (!map) return;
-    const visible: Expression = ["in", ["get", "hazard"], ["literal", shown]];
-    map.setFilter("quakes", ["all", ["==", ["get", "hazard"], "earthquake"], visible]);
-    map.setFilter("symbols", ["all", ["!=", ["get", "hazard"], "earthquake"], visible]);
+    for (const [layer, filter] of Object.entries(filters(shown))) map.setFilter(layer, filter);
   }, [map, shown]);
 
   useEffect(() => {
@@ -245,6 +321,8 @@ export default function Globe({ events, shown, view, focus, onSelect }: Props) {
 
   return (
     <>
+      <canvas ref={skyCanvas} className="sky" aria-hidden="true" />
+      <div ref={skyLabels} className="sky-labels" aria-hidden="true" />
       <div ref={box} className="globe" role="region" aria-label="Globe of current hazards" />
       {failed && <p className="notice">This browser can’t draw the 3D globe. Try a recent version of Chrome, Edge, Firefox or Safari.</p>}
     </>

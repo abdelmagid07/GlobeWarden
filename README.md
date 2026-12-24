@@ -54,6 +54,8 @@ python -m venv .venv
 
 `web/public/earth` holds NASA's Blue Marble (day) and Black Marble (night) for the zoomed-out globe, so the first view never waits on NASA. Closer detail comes from NASA GIBS. Live mode blends the two photos by the sun's current position; the photos themselves are not live.
 
+`web/public/sky` holds the space behind it: NASA's [Milky Way map](https://svs.gsfc.nasa.gov/4851) and [Moon map](https://svs.gsfc.nasa.gov/4720), 5,044 stars from [d3-celestial](https://github.com/ofrohn/d3-celestial) (BSD license), and planet maps from [Solar System Scope](https://www.solarsystemscope.com/textures/) (CC BY 4.0). Directions and the Moon's phase are real for the current moment. The Sun, Moon and planets are drawn much larger than life.
+
 ## Quirks in the data
 
 - **EONET start times are 5 hours early** for the events it takes from GDACS: 91 of 91 wildfires compared, and 18 of 19 floods. Times are saved exactly as sent, and the API corrects them for display.
