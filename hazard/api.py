@@ -1,0 +1,156 @@
+"""Read-only web API. The globe gets everything it shows from here."""
+import json
+import os
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Any
+
+import psycopg
+from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import JSONResponse
+from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool, PoolTimeout
+
+from hazard.feeds import FEEDS
+
+# What a visitor would call a change. Order is display order.
+COMPARED = ["magnitude", "depth_km", "alert_level", "review_status", "kind", "title"]
+
+# EONET's copies of GDACS events run 5 hours early (see README). The saved history keeps
+# what EONET sent; only what we display is corrected.
+SHIFT = """CASE WHEN o.source = 'eonet' AND 'GDACS' = ANY(string_to_array(o.origin, ','))
+           THEN interval '5 hours' ELSE interval '0' END"""
+
+VERSIONS = f"""
+SELECT o.id, o.source, o.source_id, o.listing, o.observed_at, o.source_updated_at,
+    o.occurred_at + {SHIFT} AS occurred_at, o.last_activity_at + {SHIFT} AS last_activity_at,
+    o.closed_at, o.hazard, o.kind, o.origin, o.title, o.review_status, o.alert_level,
+    o.magnitude, o.magnitude_unit, o.depth_km,
+    ST_AsGeoJSON(o.location, 4)::json AS location,
+    ST_Distance(o.location, p.location) / 1000 AS moved_km,
+    p.id AS previous_id, p.listing AS old_listing, p.closed_at AS old_closed_at,
+    {", ".join(f"p.{c} AS old_{c}" for c in COMPARED)}
+FROM observations o
+LEFT JOIN LATERAL (
+    SELECT * FROM observations p
+    WHERE p.source = o.source AND p.source_id = o.source_id AND p.id < o.id
+    ORDER BY p.id DESC LIMIT 1) p ON true
+"""
+
+
+def describe(row: dict[str, Any]) -> dict[str, Any]:
+    """One saved version, with what differs from the version before it."""
+    changes = []
+    if row["previous_id"]:
+        if row["listing"] != row["old_listing"]:
+            changes.append({"field": "listing", "before": row["old_listing"],
+                            "after": row["listing"]})
+        changes += [{"field": c, "before": row[f"old_{c}"], "after": row[c]}
+                    for c in COMPARED if row[c] != row[f"old_{c}"]]
+        if (row["moved_km"] or 0) >= 0.1:
+            changes.append({"field": "location", "before": None,
+                            "after": round(row["moved_km"], 1)})
+        if row["closed_at"] and not row["old_closed_at"]:
+            changes.append({"field": "closed", "before": None, "after": row["closed_at"]})
+    # A USGS title only repeats the magnitude and place, so don't report it twice.
+    if len(changes) > 1:
+        changes = [c for c in changes if c["field"] != "title"]
+    hidden = ("old_", "previous_id", "moved_km")
+    return {k: v for k, v in row.items() if not k.startswith(hidden)} | {"changes": changes}
+
+
+def official_url(source: str, raw: dict[str, Any]) -> str | None:
+    if source == "eonet":
+        url = raw["sources"][0]["url"] if raw.get("sources") else None
+    else:
+        url = raw.get("properties", {}).get("url")
+        url = url.get("report") if isinstance(url, dict) else url
+    return url if url and url.startswith(("https://", "http://")) else None
+
+
+def create_app(database_url: str | None = None) -> FastAPI:
+    pool = ConnectionPool(
+        database_url or os.environ["DATABASE_URL"], min_size=1, max_size=8, timeout=5, open=False,
+        # Every session is read-only, so no bug here can alter the history.
+        kwargs={"row_factory": dict_row, "options": "-c default_transaction_read_only=on"
+                                                    " -c statement_timeout=5000"})
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        pool.open()
+        yield
+        pool.close()
+
+    app = FastAPI(title="GlobeWarden API", lifespan=lifespan)
+    app.add_middleware(GZipMiddleware, minimum_size=1000)
+
+    @app.exception_handler(PoolTimeout)
+    @app.exception_handler(psycopg.OperationalError)
+    def database_down(_: Request, __: Exception) -> JSONResponse:
+        return JSONResponse({"detail": "The database is unavailable"}, status_code=503)
+
+    @app.get("/api/events")
+    def events(response: Response, days: Annotated[int, Query(ge=1, le=30)] = 7) -> dict:
+        """Current hazards as GeoJSON: recently active, or still open according to EONET."""
+        response.headers["Cache-Control"] = "public, max-age=30"
+        with pool.connection() as conn:
+            rows = conn.execute(f"""
+                SELECT e.source, e.source_id, e.hazard, e.title, e.magnitude, e.magnitude_unit,
+                    e.closed_at IS NOT NULL AS ended,
+                    e.last_activity_at + {SHIFT} AS time,
+                    ST_AsGeoJSON(e.location, 4) AS location
+                FROM events e JOIN observations o ON o.id = e.latest_observation_id
+                WHERE e.listing = 'listed' AND e.hazard <> 'other_seismic'
+                  AND (e.last_activity_at > now() - %s
+                       OR (e.source = 'eonet' AND e.closed_at IS NULL))
+            """, [timedelta(days=days)]).fetchall()
+        return {"type": "FeatureCollection", "features": [
+            {"type": "Feature", "geometry": json.loads(r.pop("location")),
+             "properties": {"key": f"{r['source']}/{r['source_id']}", **r}} for r in rows]}
+
+    @app.get("/api/events/{source}/{source_id}")
+    def event(source: str, source_id: str) -> dict:
+        """One event with every version we saved, newest first."""
+        with pool.connection() as conn:
+            rows = conn.execute(f"{VERSIONS} WHERE o.source = %s AND o.source_id = %s"
+                                " ORDER BY o.id DESC LIMIT 200", [source, source_id]).fetchall()
+            if not rows:
+                raise HTTPException(404, "No such event")
+            # The last listed version holds the agency's data; a withdrawn row holds only proof.
+            raw = conn.execute(
+                "SELECT raw FROM observations WHERE source = %s AND source_id = %s"
+                " AND listing = 'listed' ORDER BY id DESC LIMIT 1",
+                [source, source_id]).fetchone()["raw"]
+        track = []
+        if source == "eonet":
+            points = [g for g in raw["geometry"] if g["type"] == "Point"]
+            track = [g["coordinates"] for g in sorted(points, key=lambda g: g["date"])]
+        return {"versions": [describe(r) for r in rows], "track": track,
+                "url": official_url(source, raw)}
+
+    @app.get("/api/changes")
+    def changes(response: Response, limit: Annotated[int, Query(ge=1, le=50)] = 20) -> list[dict]:
+        """The latest times an agency changed its mind about an event."""
+        response.headers["Cache-Control"] = "public, max-age=30"
+        with pool.connection() as conn:
+            rows = conn.execute(f"{VERSIONS} WHERE p.id IS NOT NULL AND o.hazard <> 'other_seismic'"
+                                " ORDER BY o.id DESC LIMIT %s", [limit * 3]).fetchall()
+        described = [describe(r) for r in rows]
+        return [d for d in described if d["changes"]][:limit]
+
+    @app.get("/api/status")
+    def status() -> list[dict]:
+        """How fresh each agency's data is."""
+        every: dict[str, timedelta] = {}
+        for f in FEEDS:
+            every[f.source] = min(f.every, every.get(f.source, f.every))
+        with pool.connection() as conn:
+            rows = conn.execute("SELECT source, max(finished_at) AS at FROM feed_runs"
+                                " WHERE status IN ('ok', 'incomplete') GROUP BY 1").fetchall()
+        last = {r["source"]: r["at"] for r in rows}
+        return [{"source": s, "last_success": last.get(s),
+                 "late": s not in last or datetime.now(UTC) - last[s] > gap * 3}
+                for s, gap in every.items()]
+
+    return app
