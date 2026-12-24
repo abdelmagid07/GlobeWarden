@@ -59,7 +59,7 @@ flowchart TD
     API --> Views["<b>Views</b><br/>Earth, solar system, Mars"]
 ```
 
-The pollers and API run in Python with FastAPI. Storage is Postgres with PostGIS. The front end is Next.js, with MapLibre for Earth and WebGL for the sky. The solar system view will use Three.js.
+The pollers and API run in Python with FastAPI. Storage is Postgres with PostGIS. The front end is Next.js, with MapLibre for Earth, WebGL for the sky and Three.js for the solar system.
 
 ### Data model
 
@@ -115,7 +115,7 @@ Each phase ends with a working release.
 | --- | --- | --- |
 | 1. Collect and show Earth | All pollers, version history, satellite globe, list of what is coming | Pollers run for a week with every failed check recorded |
 | 2. Go online | Cloud host, public address, backups | Anyone can open it, and polling no longer depends on a laptop |
-| 3. Solar system view | Zoom out from Earth; planets, eruptions and asteroids in their real directions | A visitor can follow an eruption from the Sun to Earth |
+| 3. Solar system view | Zoom out from Earth; planets and eruptions in their real directions | A visitor can follow an eruption from the Sun to Earth |
 | 4. Scorecard | Scores for both kinds of prediction, with baselines | Past and live predictions are scored on a public page |
 | 5. Mars | Mars globe, latest rover photos, eruptions predicted to reach Mars | A visitor can go from Earth to today's Mars photos |
 | 6. Replay | Timeline slider | One solar storm replays from eruption to arrival |
@@ -127,9 +127,10 @@ Monitoring with Prometheus and Grafana follows once the public parts work.
 - [x] Poll the Earth feeds
 - [x] Poll the solar, asteroid and fireball feeds
 - [x] Show Earth from space, with what is on its way
-- [ ] Get a NASA key, and test scoring on a year of past predictions
+- [x] Get a NASA key, and test scoring on two years of past predictions (112 arrivals: half within 7.5 hours of the forecast, and on average the forecast was 5.7 hours early)
 - [ ] Choose a host
-- [ ] Prototype the zoom from Earth to the solar system
+- [x] Zoom from Earth to the solar system, with eruptions on their way
+- [ ] Place close asteroids in the solar system, using positions from JPL Horizons
 
 ## Later ideas
 

@@ -19,6 +19,14 @@ main { position: relative; height: 100dvh; overflow: hidden; }
 .sky-labels span { position: absolute; left: 0; top: 0; }
 .notice { position: absolute; inset: 45% 20px auto; text-align: center; }
 
+.view { position: absolute; inset: 0; transition: opacity 0.6s, visibility 0s; }
+.view.gone { opacity: 0; visibility: hidden; transition: opacity 0.6s, visibility 0s 0.6s; }
+.solar, .world-names { position: absolute; inset: 0; overflow: hidden; }
+.solar canvas { display: block; touch-action: none; }
+.world-names { pointer-events: none; }
+.world-names button { position: absolute; left: 0; top: 0; pointer-events: auto; color: #c3ccd6; font-size: 12px; text-shadow: 0 0 4px #000, 0 0 2px #000; }
+.world-names button:hover { color: #fff; text-decoration: underline; text-underline-offset: 3px; }
+
 /* Text sits straight on space. The shade only shows once Earth is behind it. */
 aside { position: absolute; inset: 0 auto 0 0; width: 440px; padding: 28px 112px 0 28px; display: flex; flex-direction: column; background: linear-gradient(90deg, #000000e0 45%, #00000000); pointer-events: none; }
 aside > * { pointer-events: auto; }
@@ -48,6 +56,10 @@ dl { display: grid; grid-template-columns: 96px 1fr; gap: 5px 0; margin: 18px 0 
 dt, .ledger time { color: var(--dim); }
 .cap { text-transform: capitalize; }
 .ledger li { display: grid; grid-template-columns: 96px 1fr; padding: 5px 0; }
+.worlds { list-style: none; padding: 0; margin-top: 8px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px 0; }
+.worlds button:hover, .go:hover { text-decoration: underline; text-underline-offset: 3px; }
+.about { margin-top: 10px; }
+.go { text-decoration: underline; text-decoration-color: #ffffff60; text-underline-offset: 3px; }
 footer { padding: 12px 0 18px; font-size: 12px; color: var(--dim); }
 
 .toolbar { position: absolute; left: 440px; right: 28px; bottom: 0; height: 48px; display: flex; align-items: center; justify-content: space-between; gap: 24px; white-space: nowrap; color: var(--dim); font-size: 12px; }
@@ -61,7 +73,7 @@ footer { padding: 12px 0 18px; font-size: 12px; color: var(--dim); }
 .scale { gap: 2px !important; }
 .scale li { width: 44px; padding-top: 3px; border-top: 2px solid; font-size: 11px; }
 .views { display: flex; gap: 14px; }
-.views button[aria-pressed="true"] { color: var(--ink); text-decoration: underline; text-underline-offset: 5px; }
+.views button[aria-pressed="true"], .places button[aria-pressed="true"] { color: var(--ink); text-decoration: underline; text-underline-offset: 5px; }
 
 .maplibregl-map .maplibregl-ctrl-attrib { background: none; font-size: 10px; color: #ffffff80; }
 .maplibregl-map .maplibregl-ctrl-attrib a { color: inherit; }
@@ -69,7 +81,7 @@ footer { padding: 12px 0 18px; font-size: 12px; color: var(--dim); }
 .label .maplibregl-popup-content { background: #000000d0; color: var(--ink); padding: 4px 9px; box-shadow: none; pointer-events: none; font-size: 12px; }
 .label .maplibregl-popup-tip { display: none; }
 
-@media (max-width: 1240px) { .scale { display: none !important; } }
+@media (max-width: 1420px) { .scale { display: none !important; } }
 @media (max-width: 760px) {
   main { display: grid; grid-template: 54dvh auto minmax(0, 1fr) / minmax(0, 1fr); }
   .stage { position: relative; inset: auto; }
@@ -77,5 +89,7 @@ footer { padding: 12px 0 18px; font-size: 12px; color: var(--dim); }
   .scroll { flex: none; overflow: visible; margin-top: 18px; }
   .toolbar { position: relative; grid-row: 2; left: 0; right: 0; height: auto; padding: 6px 20px; overflow-x: auto; scrollbar-width: none; background: #000; border-bottom: 1px solid var(--line); }
   .toolbar::before { display: none; }
-  .toolbar .end { order: -1; }
+  .toolbar .end { order: 1; }
+  .toolbar [aria-label="Hazards shown"] { order: 2; }
+  .scale-note { font-size: 11px; }
 }

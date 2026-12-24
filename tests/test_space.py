@@ -78,6 +78,17 @@ def test_nasa_key_never_appears_in_an_error(monkeypatch):
     assert sent[0].headers["x-api-key"] == "secret-key" and "secret-key" not in repr(e.value)
 
 
+def test_eruptions_need_a_known_direction(conn, save):
+    placed, unplaced = cme(), cme()
+    placed["cmeAnalyses"][0] |= {"longitude": 12.0, "latitude": -5.0, "halfAngle": 30.0, "time21_5": iso(-36)}
+    unplaced["activityID"] = "C2"
+    save(space.parse_cme(placed), space.parse_cme(unplaced))
+    i = conn.info
+    with TestClient(create_app(f"postgresql://{i.user}:{i.password}@{i.host}:{i.port}/{i.dbname}")) as api:
+        found = api.get("/api/eruptions").json()
+    assert [e["id"] for e in found] == ["C1"] and found[0]["arrives"] and found[0]["longitude"] == 12.0
+
+
 def test_space_summary(conn, save):
     def kp(hours, value, state):
         at = (NOW + timedelta(hours=hours)).replace(tzinfo=None).isoformat()

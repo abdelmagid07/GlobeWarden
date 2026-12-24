@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   DAY, liveTiles, loadLiveTile, LOCAL_DAY, LOCAL_NIGHT, LOCAL_ZOOM, MAX_ZOOM, NIGHT, openingLongitude, sunFrom, type View,
 } from "@/lib/earth";
+import type { EarthView } from "./SolarSystem";
 import { createSky, moonInView, type SkyView } from "@/lib/sky";
 import { cleanTitle, HAZARDS, measure, SEVERITY, type EventCollection, type EventProperties, type Hazard } from "@/lib/hazards";
 
@@ -15,6 +16,9 @@ type Props = {
   view: View;
   focus: Focus | null;
   onSelect: (key: string | null) => void;
+  away: boolean;                                // the solar system is showing instead
+  looking: { current: EarthView };              // kept up to date with what the globe shows
+  onLeave: () => void;                          // the visitor zoomed out past the globe
 };
 type Expression = maplibregl.ExpressionSpecification;
 
@@ -145,15 +149,18 @@ const drawFocus = () => draw(128, (c) => {
   }
 });
 
-export default function Globe({ events, shown, view, focus, onSelect }: Props) {
+export default function Globe({ events, shown, view, focus, onSelect, away, looking, onLeave }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const skyCanvas = useRef<HTMLCanvasElement>(null);
   const skyLabels = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<maplibregl.Map | null>(null);
   const [failed, setFailed] = useState(false);
   const select = useRef(onSelect);
+  const leave = useRef(onLeave);
+  const isAway = useRef(away);
+  const home = useRef(2);
   const firstView = useRef(view);
-  useEffect(() => { select.current = onSelect; }, [onSelect]);
+  useEffect(() => { select.current = onSelect; leave.current = onLeave; isAway.current = away; }, [onSelect, onLeave, away]);
 
   useEffect(() => {
     maplibregl.setWorkerUrl("/maplibre/maplibre-gl-worker.mjs");
@@ -175,7 +182,7 @@ export default function Globe({ events, shown, view, focus, onSelect }: Props) {
         style: buildStyle(firstView.current),
         center: [lng, 18],
         zoom: startZoom,
-        minZoom: 0,
+        minZoom: startZoom - 0.7,
         maxZoom: MAX_ZOOM + 1,
         dragRotate: false,
         pitchWithRotate: false,
@@ -205,10 +212,25 @@ export default function Globe({ events, shown, view, focus, onSelect }: Props) {
       const center = m.getCenter();
       const { x, y } = m.project(center);
       const view: SkyView = { lng: center.lng, lat: center.lat, x, y, globe: globeSize * 2 ** (m.getZoom() - startZoom) };
+      // A sphere seen from nearby looks smaller than it is, and MapLibre's camera is 1.5 screens away.
+      const radius = (256 * 2 ** m.getZoom()) / Math.PI / Math.cos((center.lat * Math.PI) / 180);
+      const camera = clientHeight * 1.5;
+      looking.current = { lng: center.lng, lat: center.lat, pixels: (camera * radius) / Math.sqrt((camera + radius) ** 2 - radius ** 2) };
       sky?.draw(view);
     };
     m.on("move", drawSky);
     m.on("resize", drawSky);
+    home.current = startZoom;
+    // Zooming out past the smallest globe continues into the solar system.
+    // The map also dips outward by itself when flying between events, so check that a person did it.
+    let zoomedOut = -Infinity;
+    const canvas = m.getCanvasContainer();
+    canvas.addEventListener("wheel", (e) => { if (e.deltaY > 0) zoomedOut = performance.now(); }, { passive: true });
+    canvas.addEventListener("touchmove", (e) => { if (e.touches.length === 2) zoomedOut = performance.now(); }, { passive: true });
+    canvas.addEventListener("keydown", (e) => { if (e.key === "-") zoomedOut = performance.now(); });
+    m.on("zoom", () => {
+      if (!isAway.current && performance.now() - zoomedOut < 1000 && m.getZoom() <= startZoom - 0.6) leave.current();
+    });
     drawSky();
 
     m.on("style.load", () => {
@@ -250,7 +272,7 @@ export default function Globe({ events, shown, view, focus, onSelect }: Props) {
     let last = 0;
     const stop = () => { spinning = false; };
     const spin = (t: number) => {
-      if (!spinning) return;
+      if (!spinning || isAway.current) return;
       const { lng, lat } = m.getCenter();
       m.setCenter([lng - Math.min(t - last, 100) * 0.0015, lat]);
       last = t;
@@ -273,11 +295,16 @@ export default function Globe({ events, shown, view, focus, onSelect }: Props) {
       sky?.close();
       m.remove();
     };
-  }, []);
+  }, [looking]);
 
   useEffect(() => {
     if (map && events) map.getSource<maplibregl.GeoJSONSource>("events")?.setData(events);
   }, [map, events]);
+
+  // Come back to the whole globe, not to the zoom that led away from it.
+  useEffect(() => {
+    if (map && away) map.jumpTo({ zoom: home.current });
+  }, [map, away]);
 
   useEffect(() => {
     if (!map) return;

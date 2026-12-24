@@ -1,0 +1,395 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import type { Eruption } from "@/lib/hazards";
+import {
+  above, earthTurn, eruptionDirection, eruptionDistance, facing, fromEquator, moonDirection,
+  orbit, spot, squeeze, WORLDS,
+} from "@/lib/solar";
+
+export type EarthView = { lng: number; lat: number; pixels: number };
+type Props = {
+  eruptions: Eruption[];
+  target: string | null;              // a planet's name, an eruption's id, or null for the overview
+  leaving: boolean;                   // true while flying back to Earth
+  earthView: () => EarthView;         // how the globe is showing Earth, so the two views line up
+  clock: { current: number };         // the moment being shown
+  onSelect: (target: string | null) => void;
+  onZoomIn: () => void;               // the visitor zoomed in on Earth, so take them there
+  onEarth: () => void;                // the camera has arrived back at Earth
+};
+
+const FOV = 40;
+const SIDE = 360;
+const SUN_RADIUS = 1.25;
+const TOWARD_EARTH = "#ffc98a";
+const ELSEWHERE = "#8d7f8c";
+
+const SHELL_VERTEX = `varying vec3 vNormal2; varying vec3 vView; varying vec3 vSpot;
+void main() {
+  vSpot = position; vec4 p = modelViewMatrix * vec4(position, 1.0);
+  vNormal2 = normalize(normalMatrix * normal); vView = normalize(-p.xyz);
+  gl_Position = projectionMatrix * p;
+}`;
+// A thin glowing front: brightest edge-on, as real eruptions look, with uneven wisps.
+const SHELL_FRAGMENT = `uniform vec3 color; uniform float strength, edge, outer; varying vec3 vNormal2; varying vec3 vView; varying vec3 vSpot;
+float hash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+float noise(vec3 p) {
+  vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+void main() {
+  vec3 d = normalize(vSpot);
+  float wisps = 0.25 + 1.1 * noise(d * 6.0) * (0.4 + 0.9 * noise(d * 19.0 + 7.0));
+  // Only the leading surface gets a bright rim; the ones behind it just add depth.
+  float rim = outer * pow(1.0 - abs(dot(normalize(vNormal2), normalize(vView))), 2.6);
+  float fade = smoothstep(edge, mix(edge, 1.0, 0.7), d.y);
+  gl_FragColor = vec4(color * strength * wisps * (0.1 + 0.62 * rim) * fade, 1.0);
+}`;
+const STAR_VERTEX = `attribute vec4 star; uniform float ratio; varying vec4 tint;
+void main() {
+  float bright = clamp((6.2 - star.x) / 6.0, 0.0, 1.3);
+  vec3 hue = star.y < 0.4 ? mix(vec3(0.66,0.77,1.0), vec3(1.0), clamp((star.y + 0.3) / 0.7, 0.0, 1.0))
+                          : mix(vec3(1.0), vec3(1.0,0.72,0.45), clamp((star.y - 0.4) / 1.3, 0.0, 1.0));
+  tint = vec4(hue, 0.42 + 0.9 * bright); gl_PointSize = ratio * (2.0 + 4.6 * bright * bright);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`;
+const STAR_FRAGMENT = `varying vec4 tint;
+void main() { float r = length(gl_PointCoord - 0.5) * 2.0; gl_FragColor = vec4(tint.rgb * tint.a * exp(-3.5 * r * r), 1.0); }`;
+
+type Cloud = { eruption: Eruption; group: THREE.Group; shells: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>[]; direction: THREE.Vector3 };
+
+export default function SolarSystem(props: Props) {
+  const box = useRef<HTMLDivElement>(null);
+  const live = useRef(props);
+  useEffect(() => { live.current = props; });
+  const [failed, setFailed] = useState(false);
+  const { leaving, onEarth } = props;
+  // Without 3D there is no flight back to wait for.
+  useEffect(() => { if (failed && leaving) onEarth(); }, [failed, leaving, onEarth]);
+
+  useEffect(() => {
+    const el = box.current!;
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true });
+    } catch {
+      setFailed(true); // the text beside it still tells the story
+      return;
+    }
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    el.append(renderer.domElement);
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(FOV, 1, 0.01, 4000);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    Object.assign(controls, { enableDamping: true, dampingFactor: 0.07, enablePan: false, minDistance: 0.6, maxDistance: 190, rotateSpeed: 0.6 });
+    const light = new THREE.PointLight("#fff6e8", 3.4, 0, 0);
+    scene.add(light, new THREE.AmbientLight("#8ea2c8", 0.09));
+
+    const loader = new THREE.TextureLoader();
+    const texture = (name: string) => {
+      const t = loader.load(`/sky/${name}.webp`);
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = 4;
+      return t;
+    };
+
+    // The same real sky as behind the globe.
+    const skyMap = texture("milky-way");
+    skyMap.wrapS = THREE.RepeatWrapping;
+    skyMap.repeat.x = -1;
+    skyMap.offset.x = 1;
+    const sky = new THREE.Group();
+    sky.quaternion.copy(fromEquator);
+    sky.add(new THREE.Mesh(new THREE.SphereGeometry(2000, 48, 32),
+      new THREE.MeshBasicMaterial({ map: skyMap, side: THREE.BackSide, depthWrite: false, color: "#e0e0e0" })));
+    scene.add(sky);
+    let closed = false;
+    fetch("/sky/stars.json").then((r) => r.json()).then((flat: number[]) => {
+      if (closed) return;
+      const n = flat.length / 4;
+      const [at, star] = [new Float32Array(n * 3), new Float32Array(n * 4)];
+      for (let i = 0; i < n; i++) {
+        const [ra, dec] = [flat[i * 4] * Math.PI / 180, flat[i * 4 + 1] * Math.PI / 180];
+        at.set([1900 * Math.cos(dec) * Math.cos(ra), 1900 * Math.sin(dec), -1900 * Math.cos(dec) * Math.sin(ra)], i * 3);
+        star.set([flat[i * 4 + 2], flat[i * 4 + 3], 0, 0], i * 4);
+      }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.BufferAttribute(at, 3));
+      geometry.setAttribute("star", new THREE.BufferAttribute(star, 4));
+      sky.add(new THREE.Points(geometry, new THREE.ShaderMaterial({ vertexShader: STAR_VERTEX, fragmentShader: STAR_FRAGMENT,
+        uniforms: { ratio: { value: renderer.getPixelRatio() } }, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })));
+    }).catch((e) => console.warn("The stars didn’t load", e));
+
+    // The Sun, with a soft glow.
+    const sun = new THREE.Mesh(new THREE.SphereGeometry(SUN_RADIUS, 64, 48), new THREE.MeshBasicMaterial({ map: texture("sun"), color: "#fff2dd" }));
+    const glowCanvas = document.createElement("canvas");
+    glowCanvas.width = glowCanvas.height = 256;
+    const paint = glowCanvas.getContext("2d")!;
+    const fade = paint.createRadialGradient(128, 128, 20, 128, 128, 128);
+    for (const [stop, c] of [[0, "rgba(255,214,150,.95)"], [0.16, "rgba(255,170,85,.5)"], [0.4, "rgba(255,130,50,.13)"], [1, "rgba(0,0,0,0)"]] as const) fade.addColorStop(stop, c);
+    paint.fillStyle = fade;
+    paint.fillRect(0, 0, 256, 256);
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(glowCanvas), blending: THREE.AdditiveBlending, depthWrite: false }));
+    glow.scale.setScalar(SUN_RADIUS * 8);
+    scene.add(sun, glow);
+
+    const start = new Date(live.current.clock.current);
+    const planets = WORLDS.map((world) => {
+      const mesh = new THREE.Mesh(new THREE.SphereGeometry(world.radius, 64, 48),
+        new THREE.MeshStandardMaterial({ map: texture(world.texture), roughness: 1, metalness: 0 }));
+      mesh.name = world.name;
+      if (world.name === "Earth") mesh.material.color.setScalar(1.8); // dark oceans need help beside the bright planets
+      scene.add(mesh);
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(orbit(world, start)),
+        new THREE.LineBasicMaterial({ color: "#9fb4d0", transparent: true, opacity: world.name === "Earth" ? 0.42 : 0.2, depthWrite: false }));
+      scene.add(line);
+      if (world.name === "Saturn") {
+        const geometry = new THREE.RingGeometry(world.radius * 1.24, world.radius * 2.27, 96, 1);
+        const [p, uv] = [geometry.attributes.position, geometry.attributes.uv];
+        for (let i = 0; i < p.count; i++) uv.setXY(i, (Math.hypot(p.getX(i), p.getY(i)) / world.radius - 1.24) / 1.03, 0.5);
+        const ring = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: texture("saturn-ring"), side: THREE.DoubleSide, transparent: true, color: "#cfc4b0", depthWrite: false }));
+        ring.rotation.x = -Math.PI / 2;
+        mesh.add(ring);
+        mesh.rotation.set(0.35, 0, 0.3);
+      }
+      return { world, mesh };
+    });
+    const earth = planets.find((p) => p.world.name === "Earth")!.mesh;
+    const moon = new THREE.Mesh(new THREE.SphereGeometry(0.09, 32, 24), new THREE.MeshStandardMaterial({ map: texture("moon"), roughness: 1 }));
+    scene.add(moon);
+
+    // Eruptions: a few nested pieces of a sphere, fainter toward the back.
+    let clouds: Cloud[] = [];
+    let drawn: Eruption[] | null = null;
+    const buildClouds = (eruptions: Eruption[]) => {
+      drawn = eruptions;
+      for (const c of clouds) {
+        scene.remove(c.group);
+        c.shells[0].geometry.dispose();
+        c.shells.forEach((s) => s.material.dispose());
+      }
+      clouds = eruptions.map((eruption) => {
+        const direction = eruptionDirection(eruption);
+        const half = Math.min(80, eruption.half_angle) * Math.PI / 180;
+        const geometry = new THREE.SphereGeometry(1, 72, 28, 0, Math.PI * 2, 0, half);
+        const group = new THREE.Group();
+        group.quaternion.copy(facing(direction));
+        const shells = [1, 0.965, 0.925, 0.88, 0.83].map((size, i) => {
+          const mesh = new THREE.Mesh(geometry, new THREE.ShaderMaterial({
+            vertexShader: SHELL_VERTEX, fragmentShader: SHELL_FRAGMENT, side: THREE.DoubleSide,
+            blending: THREE.AdditiveBlending, transparent: true, depthWrite: false,
+            uniforms: { color: { value: new THREE.Color(eruption.arrives ? TOWARD_EARTH : ELSEWHERE) }, strength: { value: 0 }, edge: { value: Math.cos(half) }, outer: { value: i === 0 ? 1 : 0 } } }));
+          mesh.scale.setScalar(size);
+          mesh.userData.share = 0.8 ** i;
+          group.add(mesh);
+          return mesh;
+        });
+        scene.add(group);
+        return { eruption, group, shells, direction };
+      });
+    };
+
+    // Names are real buttons, so they work with a keyboard as well as a click.
+    const names = document.createElement("div");
+    names.className = "world-names";
+    el.append(names);
+    const tag = (text: string, target: string) => {
+      const button = document.createElement("button");
+      button.textContent = text;
+      button.onclick = () => live.current.onSelect(target);
+      names.append(button);
+      return button;
+    };
+    const planetTags = planets.map(({ world }) => tag(world.name, world.name));
+
+    const size = { width: 1, height: 1, left: 0, bottom: 0 };
+    const resize = () => {
+      Object.assign(size, { width: el.clientWidth, height: el.clientHeight });
+      size.left = size.width > 760 ? SIDE : 0;
+      size.bottom = size.width > 760 ? 40 : 0;
+      renderer.setSize(size.width, size.height);
+      camera.aspect = size.width / size.height;
+      // Shift the picture so its center sits in the space beside the text.
+      camera.setViewOffset(size.width, size.height, -size.left / 2, size.bottom / 2, size.width, size.height);
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(el);
+    resize();
+
+    const time = () => new Date(live.current.clock.current);
+    const place = () => {
+      const now = time();
+      for (const { world, mesh } of planets) mesh.position.copy(spot(world.body, now));
+      earth.quaternion.copy(earthTurn(now));
+      moon.position.copy(earth.position).addScaledVector(moonDirection(now), 0.8);
+      for (const c of clouds) {
+        const au = eruptionDistance(c.eruption, now.getTime());
+        const chosen = live.current.target === c.eruption.id;
+        // Fade away past Mars, where an eruption has thinned out and the estimate means little.
+        const strength = au < 0.02 ? 0 : Math.max(0, Math.min(1, (1.9 - au) / 0.5));
+        c.group.visible = strength > 0;
+        c.group.scale.setScalar(Math.max(0.01, squeeze(au)));
+        for (const s of c.shells) s.material.uniforms.strength.value = strength * s.userData.share * (chosen ? 1.5 : c.eruption.arrives ? 1.1 : 0.5);
+      }
+    };
+
+    /** Where the camera sits so Earth looks just as it does on the globe. */
+    const besideEarth = () => {
+      const view = live.current.earthView();
+      const angle = Math.atan((view.pixels / (size.height / 2)) * Math.tan((FOV / 2) * Math.PI / 180));
+      return earth.position.clone().addScaledVector(above(view.lng, view.lat, time()), 0.34 / Math.sin(angle));
+    };
+    const north = new THREE.Vector3(0, 1, 0).applyQuaternion(fromEquator);
+    const up = new THREE.Vector3(0, 1, 0);
+
+    type Shot = { from: THREE.Vector3; look: THREE.Vector3; up: THREE.Vector3 };
+    const shotFor = (target: string | null): Shot => {
+      const world = planets.find((p) => p.world.name === target);
+      const sunward = (at: THREE.Vector3) => at.clone().negate().normalize();
+      const across = (at: THREE.Vector3) => up.clone().cross(at).normalize();
+      if (world) {
+        const at = world.mesh.position;
+        const r = world.world.radius * (target === "Saturn" ? 8 : 6);
+        // From the sunlit side, a little around and above, so the shadow line shows.
+        return { look: at.clone(), up, from: at.clone().addScaledVector(sunward(at), r * 0.72).addScaledVector(across(at), r * 0.6).addScaledVector(up, r * 0.28) };
+      }
+      const tall = size.width - size.left < size.height;
+      const cloud = clouds.find((c) => c.eruption.id === target);
+      if (cloud) {
+        // Side on, so the gap left between the eruption and Earth is easy to see.
+        const middle = earth.position.clone().multiplyScalar(0.52);
+        const side = across(earth.position).multiplyScalar(cloud.direction.dot(across(earth.position)) > 0 ? 1 : -1);
+        return { look: middle, up, from: middle.clone().addScaledVector(side, tall ? 27 : 15).addScaledVector(up, tall ? 16 : 9) };
+      }
+      const middle = earth.position.clone().multiplyScalar(0.3);
+      return { look: middle, up, from: middle.clone().addScaledVector(across(earth.position), tall ? 44 : 27).addScaledVector(up, tall ? 30 : 17) };
+    };
+
+    let flight: { a: Shot; b: Shot; began: number; lasts: number; done?: () => void } | null = null;
+    const fly = (b: Shot, lasts: number, done?: () => void) => {
+      flight = { a: { from: camera.position.clone(), look: controls.target.clone(), up: camera.up.clone() }, b, began: performance.now(), lasts: calm ? 1 : lasts, done };
+      controls.enabled = false;
+    };
+    const step = (now: number) => {
+      if (!flight) return;
+      const f = flight;
+      const t = Math.min(1, (now - f.began) / f.lasts);
+      const ease = t * t * t * (t * (6 * t - 15) + 10);
+      // Distance changes by a steady proportion, so leaving a small planet feels as smooth as arriving.
+      const [a, b] = [f.a.from.clone().sub(f.a.look), f.b.from.clone().sub(f.b.look)];
+      const distance = a.length() * (b.length() / a.length()) ** ease;
+      const turn = new THREE.Quaternion().slerp(new THREE.Quaternion().setFromUnitVectors(a.clone().normalize(), b.clone().normalize()), ease);
+      // The look-at point follows how far the camera has pulled back.
+      const span = b.length() - a.length();
+      const moved = Math.abs(span) < 0.5 ? ease : (distance - a.length()) / span;
+      controls.target.lerpVectors(f.a.look, f.b.look, moved);
+      camera.position.copy(a.normalize().applyQuaternion(turn).multiplyScalar(distance)).add(controls.target);
+      camera.up.copy(f.a.up).lerp(f.b.up, ease).normalize();
+      camera.lookAt(controls.target);
+      if (t === 1) { flight = null; controls.enabled = !f.done; f.done?.(); }
+    };
+
+    place();
+    camera.position.copy(besideEarth());
+    camera.up.copy(north);
+    controls.target.copy(earth.position);
+    camera.lookAt(controls.target);
+
+    let target: string | null | undefined;
+    let leaving = false;
+    const pointer = new THREE.Vector2();
+    const ray = new THREE.Raycaster();
+    let pressed = { x: 0, y: 0 };
+    const pick = (e: PointerEvent) => {
+      const r = renderer.domElement.getBoundingClientRect();
+      pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2);
+      ray.setFromCamera(pointer, camera);
+      const planet = ray.intersectObjects(planets.map((p) => p.mesh), false)[0];
+      if (planet) return planet.object.name;
+      const cloud = ray.intersectObjects(clouds.filter((c) => c.eruption.arrives && c.group.visible).map((c) => c.shells[0]), false)[0];
+      return cloud ? clouds.find((c) => c.shells[0] === cloud.object)!.eruption.id : null;
+    };
+    const down = (e: PointerEvent) => { pressed = { x: e.clientX, y: e.clientY }; };
+    const release = (e: PointerEvent) => {
+      if (flight || Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) > 5) return;
+      const hit = pick(e);
+      if (hit) live.current.onSelect(hit);
+    };
+    const hover = (e: PointerEvent) => { if (!e.buttons) renderer.domElement.style.cursor = pick(e) ? "pointer" : ""; };
+    renderer.domElement.addEventListener("pointerdown", down);
+    renderer.domElement.addEventListener("pointerup", release);
+    renderer.domElement.addEventListener("pointermove", hover);
+
+    const at = new THREE.Vector3();
+    const label = (button: HTMLElement, position: THREE.Vector3, radius: number, hide: boolean) => {
+      at.copy(position).project(camera);
+      const [x, y] = [(at.x + 1) / 2 * size.width, (1 - at.y) / 2 * size.height];
+      const pixels = (radius / camera.position.distanceTo(position)) * size.height / 2 / Math.tan((FOV / 2) * Math.PI / 180);
+      button.hidden = hide || at.z > 1 || x < size.left || x > size.width - 40 || y < 0 || y > size.height - 20;
+      if (!button.hidden) button.style.transform = `translate(${Math.round(x + pixels + 6)}px, ${Math.round(y - 9)}px)`;
+    };
+
+    renderer.setAnimationLoop((now) => {
+      const p = live.current;
+      if (p.eruptions !== drawn) buildClouds(p.eruptions);
+      place();
+      if (p.leaving && !leaving) {
+        leaving = true;
+        fly({ from: besideEarth(), look: earth.position.clone(), up: north }, 2200, () => live.current.onEarth());
+      } else if (!p.leaving && p.target !== target) {
+        // An eruption can be asked for before its data has arrived: wait for it.
+        const known = p.target === null || WORLDS.some((w) => w.name === p.target) || clouds.some((c) => c.eruption.id === p.target);
+        if (known) {
+          fly(shotFor(p.target), target === undefined ? 3400 : 2000);
+          target = p.target;
+          const world = WORLDS.find((w) => w.name === target);
+          controls.minDistance = world ? world.radius * 3 : 4; // closer than this, the maps blur
+        }
+      }
+      step(now);
+      if (!flight) {
+        controls.update();
+        if (target === "Earth" && !p.leaving && camera.position.distanceTo(earth.position) < 1.3) p.onZoomIn();
+      }
+      sky.position.copy(camera.position);
+      if (!calm) sun.rotation.y += 0.0003;
+      const near = camera.position.distanceTo(controls.target);
+      planets.forEach(({ world, mesh }, i) =>
+        label(planetTags[i], mesh.position, world.radius, p.leaving || p.target === world.name || (near < 5 && p.target !== null)
+          || (near < 60 && world.radius > 0.4 && size.width < 760)));
+      renderer.render(scene, camera);
+    });
+
+    return () => {
+      closed = true;
+      renderer.setAnimationLoop(null);
+      observer.disconnect();
+      controls.dispose();
+      scene.traverse((o) => {
+        const m = o as THREE.Mesh;
+        m.geometry?.dispose();
+        for (const material of [m.material].flat()) {
+          if (!material) continue;
+          (material as THREE.MeshBasicMaterial).map?.dispose();
+          material.dispose();
+        }
+      });
+      renderer.dispose();
+      renderer.forceContextLoss();
+      el.replaceChildren();
+    };
+  }, []);
+
+  return (
+    <>
+      <div ref={box} className="solar" role="region" aria-label="The solar system" />
+      {failed && <p className="notice">This browser can’t draw the solar system. Try a recent version of Chrome, Edge, Firefox or Safari.</p>}
+    </>
+  );
+}

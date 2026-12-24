@@ -76,6 +76,12 @@ export type Space = {
   arrivals: { source_id: string; left_sun: string; arrives: string; speed: number | null; glancing: boolean; url: string | null }[];
 };
 
+export type Eruption = {
+  id: string; left_sun: string; tenth_au_at: string;
+  longitude: number; latitude: number; half_angle: number; speed: number;
+  arrives: string | null; glancing: boolean; url: string | null;
+};
+
 export type SourceStatus = { source: string; last_success: string | null; late: boolean };
 
 export async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {

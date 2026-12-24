@@ -1,18 +1,23 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ago, ALL_HAZARDS, getJson, HAZARDS, SEVERITY, SOURCES,
-  type EventCollection, type EventDetail, type Hazard, type SourceStatus, type Space, type Version,
+  ago, ALL_HAZARDS, dateTime, getJson, HAZARDS, SEVERITY, SOURCES,
+  type Eruption, type EventCollection, type EventDetail, type Hazard, type SourceStatus, type Space, type Version,
 } from "@/lib/hazards";
 import type { View } from "@/lib/earth";
 import type { Focus } from "./Globe";
 import { Detail, Lists } from "./Panels";
+import type { EarthView } from "./SolarSystem";
 import Symbol from "./Symbol";
 
 // The globe needs a real browser, so it is never rendered on the server.
 const Globe = dynamic(() => import("./Globe"), { ssr: false });
+const SolarSystem = dynamic(() => import("./SolarSystem"), { ssr: false });
+const SolarPanel = dynamic(() => import("./SolarPanel"), { ssr: false });
+const PLAY_SECONDS = 14;
+const NONE: Eruption[] = [];
 const PERIODS = [[1, "24 hours"], [7, "7 days"], [30, "30 days"]] as const;
 const VIEWS: [View, string, string][] = [
   ["live", "Live", "Day and night where they are right now"],
@@ -32,6 +37,71 @@ export default function App() {
   const [now, setNow] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<{ key: string; data: EventDetail | null } | null>(null);
+
+  // "leaving" is the flight back to Earth, before the globe takes over again.
+  const [place, setPlace] = useState<"earth" | "solar" | "leaving">("earth");
+  const [target, setTarget] = useState<string | null>(null);
+  const [eruptions, setEruptions] = useState<Eruption[] | null>(null);
+  const [mounted, setMounted] = useState(false);
+  const [trip, setTrip] = useState(0); // a new trip starts the solar system afresh, even mid-fade
+  const looking = useRef<EarthView>({ lng: 0, lat: 18, pixels: 300 });
+  // The moment the solar system shows. Playing ahead moves it; the rest of the page stays at now.
+  const clock = useRef(0);
+  const [ahead, setAhead] = useState<number | null>(null);
+  const [playing, setPlaying] = useState(false);
+
+  const goSolar = useCallback((to: string | null) => {
+    clock.current = Date.now();
+    setAhead(null); setPlaying(false); setSelected(null); setTarget(to); setMounted(true); setTrip((n) => n + 1); setPlace("solar");
+  }, []);
+  const goEarth = useCallback(() => {
+    clock.current = Date.now();
+    setAhead(null); setPlaying(false); setTarget(null); setPlace((p) => (p === "solar" ? "leaving" : p));
+  }, []);
+  const arrived = useCallback(() => setPlace("earth"), []);
+  useEffect(() => {
+    if (place !== "earth") return;
+    const timer = setTimeout(() => setMounted(false), 700); // once it has faded out
+    return () => clearTimeout(timer);
+  }, [place]);
+
+  useEffect(() => {
+    if (!mounted) return;
+    const controller = new AbortController();
+    const load = () => getJson<Eruption[]>("/api/eruptions", controller.signal).then(setEruptions)
+      .catch(() => { if (!controller.signal.aborted) setEruptions((e) => e ?? []); });
+    load();
+    const timer = setInterval(load, 300_000);
+    return () => { controller.abort(); clearInterval(timer); };
+  }, [mounted]);
+
+  // The last arrival still to come, plus a few hours to watch it pass.
+  const end = useMemo(() => {
+    const due = (eruptions ?? []).flatMap((e) => (e.arrives ? [Date.parse(e.arrives)] : [])).filter((t) => t > now);
+    return due.length ? Math.max(...due) + 8 * 3_600_000 : null;
+  }, [eruptions, now]);
+  useEffect(() => {
+    if (!mounted) return;
+    if (!playing || !end) {
+      if (ahead !== null) return;
+      const timer = setInterval(() => { clock.current = Date.now(); }, 1000);
+      return () => clearInterval(timer);
+    }
+    const from = Date.now();
+    const began = performance.now();
+    let frame = 0;
+    let shown = 0;
+    const tick = (t: number) => {
+      const part = Math.min(1, (t - began) / 1000 / PLAY_SECONDS);
+      clock.current = from + (end - from) * part;
+      if (t - shown > 120 || part === 1) { shown = t; setAhead(clock.current); }
+      if (part < 1) frame = requestAnimationFrame(tick);
+      else setPlaying(false);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only starting or stopping matters
+  }, [mounted, playing]);
 
   // Refresh every minute. If a refresh fails, keep showing what we already have.
   useEffect(() => {
@@ -66,7 +136,7 @@ export default function App() {
 
   const close = useCallback(() => setSelected(null), []);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { close(); setTarget(null); } };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [close]);
@@ -104,7 +174,16 @@ export default function App() {
   return (
     <main>
       <div className="stage">
-        <Globe events={events} shown={shown} view={view} focus={focus} onSelect={setSelected} />
+        <div className={place === "solar" || place === "leaving" ? "view gone" : "view"}>
+          <Globe events={events} shown={shown} view={view} focus={focus} onSelect={setSelected}
+            away={place !== "earth"} looking={looking} onLeave={() => goSolar(null)} />
+        </div>
+        {mounted && (
+          <div className={place === "earth" ? "view over gone" : "view over"}>
+            <SolarSystem key={trip} eruptions={eruptions ?? NONE} target={target} leaving={place === "leaving"} clock={clock}
+              earthView={() => looking.current} onSelect={setTarget} onZoomIn={goEarth} onEarth={arrived} />
+          </div>
+        )}
       </div>
 
       <aside>
@@ -112,10 +191,12 @@ export default function App() {
           <h1>Heliowatch</h1>
           <p>Hazards on Earth, and heading for it</p>
         </header>
-        <div className="scroll" key={selected ?? "lists"}>
-          {selected
+        <div className="scroll" key={selected ?? target ?? place}>
+          {place === "solar"
+            ? <SolarPanel target={target} eruptions={eruptions} space={space} now={ahead ?? now} onSelect={setTarget} onEarth={goEarth} />
+            : selected
             ? <Detail loading={!current} detail={current?.data ?? null} now={now} onClose={close} />
-            : <Lists notable={notable} changes={changes} space={space} now={now} onSelect={setSelected}
+            : <Lists notable={notable} changes={changes} space={space} now={now} onSelect={setSelected} onEruption={goSolar}
                 period={PERIODS.find(([value]) => value === days)![1]} />}
         </div>
         <footer aria-live="polite" title={checks.join("\n")}>
@@ -128,6 +209,21 @@ export default function App() {
       </aside>
 
       <div className="toolbar">
+        <div role="group" aria-label="View" className="places">
+          <button aria-pressed={place !== "solar"} onClick={goEarth}>Earth</button>
+          <button aria-pressed={place === "solar"} onClick={() => { if (place === "earth") goSolar(null); else setTarget(null); }}>Solar system</button>
+        </div>
+        {place === "solar" ? (
+          <>
+            <div className="time">
+              {end && <button onClick={() => { if (playing || ahead) { setPlaying(false); setAhead(null); clock.current = Date.now(); } else setPlaying(true); }}>
+                {playing || ahead ? "Back to now" : "Play ahead to arrival"}</button>}
+              <span>{ahead ? `${dateTime(new Date(ahead).toISOString())}, predicted` : "Showing now"}</span>
+            </div>
+            <span className="scale-note">Directions are real. Sizes and distances aren’t to scale.</span>
+          </>
+        ) : (
+          <>
         <div role="group" aria-label="Hazards shown">
           {ALL_HAZARDS.map((h) => (
             <button key={h} aria-pressed={shown.includes(h)} onClick={() => toggle(h)}
@@ -154,6 +250,8 @@ export default function App() {
             ))}
           </div>
         </div>
+          </>
+        )}
       </div>
     </main>
   );

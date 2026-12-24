@@ -14,7 +14,9 @@ const Icon = ({ shape, color }: { shape: keyof typeof ICONS; color: string }) =>
   <svg className="symbol" viewBox="0 0 24 24" width={13} height={13} aria-hidden="true"><path d={ICONS[shape]} fill={color} fillRule="evenodd" /></svg>
 );
 
-export default function SpaceList({ space, now }: { space: Space | null; now: number }) {
+type Props = { space: Space | null; now: number; onEruption: (id: string) => void };
+
+export default function SpaceList({ space, now, onEruption }: Props) {
   if (!space) return null;
   const { kp_now, kp_peak, flare, asteroid, arrivals } = space;
   const ahead = kp_peak && storm(kp_peak.magnitude);
@@ -24,12 +26,12 @@ export default function SpaceList({ space, now }: { space: Space | null; now: nu
       <ol>
         {arrivals.slice(0, 2).map((a) => (
           <li key={a.source_id}>
-            <a className="row" href={a.url ?? undefined} target="_blank" rel="noreferrer">
+            <button className="row" onClick={() => onEruption(a.source_id)}>
               <Icon shape="sun" color="#ffcf5c" />
               <span>Solar eruption on its way
                 <small>{a.speed && `${Math.round(a.speed)} km/s, `}{a.glancing ? "likely a glancing blow" : "could hit directly"}</small></span>
-              <time dateTime={a.arrives} title={`NASA predicts ${dateTime(a.arrives)}`}>{until(a.arrives, now)}</time>
-            </a>
+              <time dateTime={a.arrives} title={`NASA predicts ${dateTime(a.arrives)}`}>{Date.parse(a.arrives) < now ? "arrived" : until(a.arrives, now)}</time>
+            </button>
           </li>
         ))}
         {kp_now && (

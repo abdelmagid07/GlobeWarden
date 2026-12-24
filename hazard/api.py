@@ -72,8 +72,8 @@ def official_url(source: str, raw: dict[str, Any]) -> str | None:
     return url if url and url.startswith(("https://", "http://")) else None
 
 
-def earth_arrivals(eruptions: list[dict], now: datetime) -> list[dict]:
-    """NASA's current prediction for each eruption still on its way to Earth."""
+def earth_arrivals(eruptions: list[dict], after: datetime | None) -> list[dict]:
+    """NASA's current prediction for each eruption due at Earth, optionally only future ones."""
     arrivals = []
     for e in eruptions:
         best = best_analysis(e["raw"])
@@ -82,7 +82,7 @@ def earth_arrivals(eruptions: list[dict], now: datetime) -> list[dict]:
             continue
         run = max(runs, key=lambda r: r["modelCompletionTime"])
         at = datetime.fromisoformat(run["estimatedShockArrivalTime"])
-        if at > now:
+        if after is None or at > after:
             arrivals.append({
                 "source_id": e["source_id"], "left_sun": e["time"], "arrives": at,
                 "speed": best.get("speed"), "glancing": bool(run.get("isEarthGB")),
@@ -191,6 +191,33 @@ def create_app(database_url: str | None = None) -> FastAPI:
             "flare": brief(flare),
             "asteroid": brief(passes),
             "arrivals": earth_arrivals(eruptions, now)}
+
+    @app.get("/api/eruptions")
+    def eruptions(response: Response) -> list[dict]:
+        """Recent solar eruptions whose direction is known, for the solar system view."""
+        response.headers["Cache-Control"] = "public, max-age=60"
+        now = datetime.now(UTC)
+        with pool.connection() as conn:
+            rows = conn.execute(
+                "SELECT o.source_id, o.occurred_at AS time, o.raw FROM events e"
+                " JOIN observations o ON o.id = e.latest_observation_id"
+                " WHERE e.listing = 'listed' AND e.hazard = 'solar_eruption'"
+                " AND e.occurred_at > %s ORDER BY e.occurred_at", [now - timedelta(days=7)]).fetchall()
+        arrivals = {a["source_id"]: a for a in earth_arrivals(rows, None)}
+        found = []
+        for r in rows:
+            a = best_analysis(r["raw"])
+            # Some are measured from one viewpoint only, so NASA can't say where they went.
+            if any(a.get(k) is None for k in ("longitude", "latitude", "speed", "halfAngle", "time21_5")):
+                continue
+            hit = arrivals.get(r["source_id"])
+            found.append({
+                "id": r["source_id"], "left_sun": r["time"], "longitude": a["longitude"],
+                "latitude": a["latitude"], "half_angle": a["halfAngle"], "speed": a["speed"],
+                "tenth_au_at": datetime.fromisoformat(a["time21_5"]),
+                "arrives": hit and hit["arrives"], "glancing": bool(hit and hit["glancing"]),
+                "url": r["raw"].get("link")})
+        return found
 
     @app.get("/api/status")
     def status() -> list[dict]:
