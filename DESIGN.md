@@ -40,9 +40,10 @@ Each hazard comes from one feed, so no event appears twice. Counts are from Dece
 | [GDACS](https://www.gdacs.org) | Floods | Searches appear to stop at 100 results |
 | [NASA DONKI](https://api.nasa.gov) | Solar eruptions, arrival predictions, shocks that arrived | Needs a free key; at most 60 days per request |
 | [NOAA SWPC](https://services.swpc.noaa.gov) | Solar flares; geomagnetic activity, predicted and observed; live aurora map | The flare feed covers 7 days; the geomagnetic feed can skip the current day, filled from the written forecast |
+| [NASA's Deep Space Network](https://eyes.nasa.gov/dsn/dsn.html), [JPL Horizons](https://ssd.jpl.nasa.gov/horizons/) | Spacecraft in contact, and where they are | The network's distance fields are empty; Horizons has no recent path for some spacecraft |
 | [NASA JPL](https://ssd-api.jpl.nasa.gov) | Asteroid passes, possible impacts, fireballs | Most asteroid sizes are estimates |
 
-These also returned live data in a first test, and are for later phases: [JPL Horizons](https://ssd.jpl.nasa.gov/horizons/) for planet and spacecraft positions, [NASA's Deep Space Network](https://eyes.nasa.gov/dsn/dsn.html) for which spacecraft are in contact, and raw photos from the Perseverance and Curiosity rovers.
+These also returned live data in a first test, and are for later phases: [JPL Horizons](https://ssd.jpl.nasa.gov/horizons/) for asteroid positions, and raw photos from the Perseverance and Curiosity rovers.
 
 ## System design
 
@@ -69,7 +70,8 @@ The pollers and API run in Python with FastAPI. Storage is Postgres with PostGIS
 | `feed_runs` | Each check of a feed: time, result, error | Failed checks are recorded too |
 | `observations` | Each version of each report, with raw data | Rows are added, never edited; the database refuses changes |
 | `events` | One row per event, with its latest state | What the views show can be rebuilt from `observations` |
-| `scores` | One row per scored prediction: predicted, actual, error | Uses only predictions made before the outcome; not built yet |
+| `model_forecasts` | Our own arrival forecasts, with their inputs | Saved before the outcome, never edited |
+| `snapshots` | The latest copy of things that aren't events | A failed check keeps the last good copy |
 
 Events in space have no location on Earth, so location is optional.
 
@@ -135,15 +137,16 @@ Monitoring with Prometheus and Grafana follows once the public parts work.
 - [x] Zoom from Earth to the solar system, with eruptions on their way
 - [x] Mars: both rovers in place on a globe, with their latest photos, routes and local time, and eruptions heading there
 - [x] Aurora tonight: NOAA's live map on the globe, and the chances for a city over the next nights
+- [x] Who's talking: spacecraft in contact with NASA's antennas, drawn where they are, with how long their signals take
+- [x] Our own arrival model, scored on the same page as NASA
+- [x] Visit the Moon with its landing sites, and Jupiter and Saturn with their moons where they are now
 - [ ] Place close asteroids in the solar system, using positions from JPL Horizons
 
 ## Later ideas
 
 - **Hazards near you**, worked out in the browser so locations are never sent or stored.
-- **Who's talking:** live contacts between NASA's antennas and distant spacecraft, with how long the signal takes.
 - **Alerts** for big events, such as a strong solar storm arriving.
 - **First-report study:** how much the first report of an event can be trusted.
-- **More worlds:** the Moon, then Jupiter and Saturn, as places to visit rather than sources of hazards.
 
 ## Success measures
 

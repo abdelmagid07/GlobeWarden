@@ -6,11 +6,14 @@ The rules, which the scorecard page also explains:
 - One simulation can follow several eruptions. It is one forecast, not several.
 - NASA decides which eruption caused which shock. Those links are used as they are.
 - Only shocks at Earth count, not ones that reached other spacecraft.
+- Heliowatch's own model (see model.py) is scored on the same arrivals.
 """
 from collections import defaultdict
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from statistics import mean, median, quantiles
+
+from hazard import model
 
 SETTLED = timedelta(days=3)  # after a due time, how long NASA gets to record an arrival
 ENOUGH = 20                  # past arrivals needed before "the average" means anything
@@ -21,12 +24,20 @@ def _time(value: str) -> datetime:
     return at if at.tzinfo else at.replace(tzinfo=UTC)
 
 
+def _measured(cme: dict, analysis: dict) -> dict:
+    """The measurement a simulation started from, not any later revision."""
+    return {"eruption": cme.get("activityID"), "left_sun": _time(cme["startTime"]),
+            "speed": analysis.get("speed"), "longitude": analysis.get("longitude"),
+            "latitude": analysis.get("latitude"), "half_angle": analysis.get("halfAngle"),
+            "at": _time(analysis["time21_5"]) if analysis.get("time21_5") else None}
+
+
 def standing_forecast(cme: dict, before: datetime | None = None) -> dict | None:
     """What NASA last said before a moment: a forecast, or None if it expected no hit."""
-    runs = [r for a in cme.get("cmeAnalyses") or [] for r in a.get("enlilList") or []
+    runs = [(a, r) for a in cme.get("cmeAnalyses") or [] for r in a.get("enlilList") or []
             if r.get("modelCompletionTime")]
     standing = None
-    for r in sorted(runs, key=lambda r: _time(r["modelCompletionTime"])):
+    for a, r in sorted(runs, key=lambda run: _time(run[1]["modelCompletionTime"])):
         made = _time(r["modelCompletionTime"])
         # Once a forecast has come due, a later simulation can't replace it.
         if (before and made >= before) or (standing and made >= standing["due"]):
@@ -37,12 +48,21 @@ def standing_forecast(cme: dict, before: datetime | None = None) -> dict | None:
         standing = due and {
             "id": r.get("link") or f"{made}", "due": due, "made": made,
             "glancing": bool(r.get("isEarthGB")), "left_sun": _time(cme["startTime"]),
-            "url": r.get("link") or cme.get("link")}
+            "url": r.get("link") or cme.get("link"), "measured": _measured(cme, a)}
     return standing
 
 
 def match(cmes: Iterable[dict], shocks: Iterable[dict], now: datetime) -> dict[str, list[dict]]:
     """Pairs every forecast with its outcome."""
+    # In a fixed order, or ties would make the scores depend on how the database returned the rows.
+    cmes = sorted(cmes, key=lambda c: (_time(c["startTime"]), c.get("activityID") or ""))
+    # Everything each simulation followed. Which of them NASA later linked to an arrival is
+    # hindsight, so anything forecasting alongside NASA must choose from the whole list.
+    followed = defaultdict(list)
+    for c in cmes:
+        for a in c.get("cmeAnalyses") or []:
+            for name in {r["link"] for r in a.get("enlilList") or [] if r.get("link")}:
+                followed[name].append(_measured(c, a))
     at_earth = {s["activityID"]: _time(s["eventTime"]) for s in shocks if s["location"] == "Earth"}
     causes = defaultdict(list)
     unmatched = []
@@ -70,6 +90,8 @@ def match(cmes: Iterable[dict], shocks: Iterable[dict], now: datetime) -> dict[s
     # Forecasts with no recorded arrival, unless their simulation is matched above.
     alone = {f["id"]: f for c in unmatched if (f := standing_forecast(c)) and f["id"] not in used}
     by_due = sorted(alone.values(), key=lambda f: f["due"])
+    for f in arrived + by_due:
+        f["followed"] = followed.get(f["id"]) or [f["measured"]]
     return {"arrived": arrived, "surprises": surprises,
             "unrecorded": [f for f in by_due if f["due"] <= now - SETTLED],
             "waiting": [f for f in by_due if f["due"] > now - SETTLED]}
@@ -81,7 +103,7 @@ def add_simple_guess(arrived: list[dict]) -> None:
         trips = [(p["arrived"] - p["left_sun"]) for p in arrived if p["arrived"] < f["made"]]
         f["guess_error_h"] = None
         if len(trips) >= ENOUGH:
-            guess = f["left_sun"] + sum(trips, timedelta()) / len(trips)
+            guess = min(m["left_sun"] for m in f["followed"]) + sum(trips, timedelta()) / len(trips)
             f["guess_error_h"] = (guess - f["arrived"]) / timedelta(hours=1)
 
 
@@ -96,11 +118,28 @@ def timing(errors: list[float]) -> dict | None:
             "from_h": -tenths[8], "to_h": -tenths[0]}
 
 
-def score(cmes: Iterable[dict], shocks: Iterable[dict], now: datetime) -> dict:
+def compare(fair: list[dict]) -> dict:
+    """NASA, the average trip and our model, on the same arrivals."""
+    nasa, guess, ours = ([f[k] for f in fair] for k in ("error_h", "guess_error_h", "ours_error_h"))
+    return {"nasa": timing(nasa), "guess": timing(guess), "ours": timing(ours),
+            "closer_than_nasa": model.difference(nasa, ours), "closer_than_guess": model.difference(guess, ours)}
+
+
+def score(cmes: Iterable[dict], shocks: Iterable[dict], now: datetime, saved: dict[str, dict] | None = None) -> dict:
+    """"saved" holds the forecasts our model really made in advance, by simulation."""
+    saved = saved or {}
     found = match(cmes, shocks, now)
     arrived, unrecorded = found["arrived"], found["unrecorded"]
     add_simple_guess(arrived)
+    model.add_ours(arrived)
     fair = [f for f in arrived if f["guess_error_h"] is not None]  # both judged on the same arrivals
+    three = [f for f in fair if f["ours_error_h"] is not None]
+    live = [f | {"ours_error_h": (saved[f["id"]]["due"] - f["arrived"]) / timedelta(hours=1)} for f in arrived
+            if f["id"] in saved and saved[f["id"]]["saved_at"] < f["arrived"]]
+    for f in found["waiting"]:
+        f["ours_due"] = saved[f["id"]]["due"] if f["id"] in saved else None
+    for f in arrived + unrecorded + found["waiting"]:
+        del f["measured"], f["followed"]  # only the model needs these
 
     def kind(glancing: bool) -> dict:
         came = [f["error_h"] for f in arrived if f["glancing"] == glancing]
@@ -111,5 +150,9 @@ def score(cmes: Iterable[dict], shocks: Iterable[dict], now: datetime) -> dict:
             "timing": timing([f["error_h"] for f in arrived]),
             "versus": {"nasa": timing([f["error_h"] for f in fair]),
                        "guess": timing([f["guess_error_h"] for f in fair])},
+            # The model was designed on the earlier forecasts, so only the later ones test it.
+            "design": compare([f for f in three if f["made"] < model.TEST_FROM]),
+            "test": compare([f for f in three if f["made"] >= model.TEST_FROM]),
+            "live": [{"arrived": f["arrived"], "nasa_h": f["error_h"], "ours_h": f["ours_error_h"]} for f in live],
             "years": [{"year": y, **(timing([f["error_h"] for f in arrived if f["arrived"].year == y]) or {})}
                       for y in years]}

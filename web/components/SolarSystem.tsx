@@ -3,8 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { craftName, craftSpot, craftTarget, host, isSignals, SIGNALS, type Contact } from "@/lib/dsn";
 import type { Eruption } from "@/lib/hazards";
 import type { Rover } from "@/lib/mars";
+import { moonSpot, onMoon, SATELLITES, SITES, siteFor, siteTarget, squeezeMoon, type SaturnMoons } from "@/lib/moons";
+import { Body } from "astronomy-engine";
 import {
   above, earthTurn, eruptionDirection, eruptionDistance, facing, fromEquator, moonDirection,
   onSurface, orbit, planetTurn, spot, squeeze, WORLDS,
@@ -14,6 +17,8 @@ export type EarthView = { lng: number; lat: number; pixels: number };
 type Props = {
   eruptions: Eruption[];
   rovers: Rover[];
+  contacts: Contact[];                // spacecraft with a live signal, while someone is looking at them
+  saturn: SaturnMoons | null;
   target: string | null;              // a planet's or rover's name, an eruption's id, or null for the overview
   leaving: boolean;                   // true while flying back to Earth
   earthView: () => EarthView;         // how the globe is showing Earth, so the two views line up
@@ -89,7 +94,7 @@ export default function SolarSystem(props: Props) {
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(FOV, 1, 0.01, 4000);
     const controls = new OrbitControls(camera, renderer.domElement);
-    Object.assign(controls, { enableDamping: true, dampingFactor: 0.07, enablePan: false, minDistance: 0.6, maxDistance: 190, rotateSpeed: 0.6 });
+    Object.assign(controls, { enableDamping: true, dampingFactor: 0.07, enablePan: false, minDistance: 0.6, maxDistance: 320, rotateSpeed: 0.6 });
     const light = new THREE.PointLight("#fff6e8", 3.4, 0, 0);
     scene.add(light, new THREE.AmbientLight("#8ea2c8", 0.09));
 
@@ -158,12 +163,13 @@ export default function SolarSystem(props: Props) {
         const ring = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: texture("saturn-ring"), side: THREE.DoubleSide, transparent: true, color: "#cfc4b0", depthWrite: false }));
         ring.rotation.x = -Math.PI / 2;
         mesh.add(ring);
+        ring.name = "ring";
       }
       return { world, mesh, line };
     });
     const earth = planets.find((p) => p.world.name === "Earth")!.mesh;
     const mars = planets.find((p) => p.world.name === "Mars")!.mesh;
-    const moon = new THREE.Mesh(new THREE.SphereGeometry(0.09, 32, 24), new THREE.MeshStandardMaterial({ map: texture("moon"), roughness: 1 }));
+    const moon = new THREE.Mesh(new THREE.SphereGeometry(0.09, 160, 96), new THREE.MeshStandardMaterial({ map: texture("moon"), roughness: 1 }));
     scene.add(moon);
 
     // Eruptions: a few nested pieces of a sphere, fainter toward the back.
@@ -223,21 +229,103 @@ export default function SolarSystem(props: Props) {
         return { rover, dot, button: tag(rover.name, rover.name) };
       });
     };
-    // Mars gets a sharper map, and a little light on its night side, once someone goes there.
-    let sharp = false;
-    const visitMars = () => {
-      if (sharp) return;
-      sharp = true;
-      const skin = mars.material;
-      loader.load("/sky/mars-close.webp", (t) => {
+    // Spacecraft in contact with Earth, each with a line and signals moving along it.
+    type Craft = { contact: Contact; at: THREE.Vector3; host: string | null; dot: THREE.Mesh; line: THREE.Line; pulses: { mesh: THREE.Mesh; home: boolean; phase: number }[]; button: HTMLButtonElement };
+    const bead = new THREE.SphereGeometry(0.0032, 12, 8);
+    const [white, inbound, outbound] = ["#ffffff", "#8fd0ff", "#ffc98a"].map((color) => new THREE.MeshBasicMaterial({ color }));
+    let crafts: Craft[] = [];
+    let heard: Contact[] | null = null;
+    const placeCrafts = (contacts: Contact[]) => {
+      heard = contacts;
+      for (const c of crafts) { scene.remove(c.dot, c.line, ...c.pulses.map((p) => p.mesh)); c.line.geometry.dispose(); (c.line.material as THREE.Material).dispose(); c.button.remove(); }
+      crafts = contacts.filter((c) => c.from_earth).map((contact) => {
+        const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
+          new THREE.LineBasicMaterial({ color: "#b9d4ee", transparent: true, opacity: 0.35, depthWrite: false }));
+        line.frustumCulled = false;
+        const pulses = (calm ? [] : [0, 1, 2]).flatMap((i) => [true, false].filter((home) => (home ? contact.receiving : contact.sending))
+          .map((home) => ({ mesh: new THREE.Mesh(bead, home ? inbound : outbound), home, phase: i / 3 + (home ? 0 : 1 / 6) })));
+        const dot = new THREE.Mesh(bead, white);
+        scene.add(dot, line, ...pulses.map((p) => p.mesh));
+        return { contact, at: craftSpot(contact, time()), host: host(contact, time()), dot, line, pulses, button: tag(craftName(contact), craftTarget(contact)) };
+      });
+    };
+    const moveSignals = (now: number) => {
+      for (const c of crafts) {
+        c.at.copy(craftSpot(c.contact, time()));
+        c.dot.position.copy(c.at);
+        const ends = c.line.geometry.attributes.position as THREE.BufferAttribute;
+        ends.setXYZ(0, earth.position.x, earth.position.y, earth.position.z);
+        ends.setXYZ(1, c.at.x, c.at.y, c.at.z);
+        ends.needsUpdate = true;
+        const chosen = live.current.target === craftTarget(c.contact);
+        (c.line.material as THREE.LineBasicMaterial).opacity = chosen ? 0.75 : live.current.target === SIGNALS ? 0.4 : 0.12;
+        for (const p of c.pulses) {
+          const along = (now / 5200 + p.phase) % 1;
+          p.mesh.position.lerpVectors(earth.position, c.at, p.home ? 1 - along : along);
+          p.mesh.scale.setScalar(camera.position.distanceTo(p.mesh.position) * 0.62);
+          p.mesh.visible = chosen || live.current.target === SIGNALS;
+        }
+        c.dot.scale.setScalar(camera.position.distanceTo(c.at) * 0.9);
+      }
+    };
+    // Worlds get a sharper map, and a little light on the night side, once someone goes there.
+    const sharpened = new Set<string>();
+    const sharpen = (file: string, skin: THREE.MeshStandardMaterial | THREE.MeshBasicMaterial, night?: string) => {
+      if (sharpened.has(file)) return;
+      sharpened.add(file);
+      loader.load(`/sky/${file}.webp`, (t) => {
         if (closed) return t.dispose();
         t.colorSpace = THREE.SRGBColorSpace;
         t.anisotropy = 8;
         skin.map?.dispose();
-        skin.map = skin.emissiveMap = t;
-        skin.emissive.set("#8d8a90");
+        skin.map = t;
+        if (night && "emissive" in skin) { skin.emissiveMap = t; skin.emissive.set(night); }
         skin.needsUpdate = true;
-      });
+      }, undefined, () => sharpened.delete(file)); // try again on the next visit
+    };
+    const visited = (name: string | null) => {
+      const skin = (world: string) => planets.find((p) => p.world.name === world)!.mesh.material;
+      if (atMars()) sharpen("mars-close", mars.material, "#8d8a90");
+      if (name === "Jupiter") sharpen("jupiter-close", skin("Jupiter"), "#161514");
+      if (name === "Saturn") {
+        sharpen("saturn-close", skin("Saturn"), "#161514");
+        sharpen("saturn-ring-close", (planets.find((p) => p.world.name === "Saturn")!.mesh.getObjectByName("ring") as THREE.Mesh).material as THREE.MeshBasicMaterial);
+      }
+      if (onMoon(name)) sharpen("moon-close", moon.material, "#1d1e22");
+    };
+    // Places people and machines have landed on the Moon.
+    const sites = SITES.map((site) => {
+      const dot = new THREE.Mesh(bead, white);
+      dot.position.copy(onSurface(site.lon, site.lat)).multiplyScalar(0.0903);
+      moon.add(dot);
+      return { site, dot, button: tag(site.name, siteTarget(site)) };
+    });
+    const moonTag = tag("Moon", "Moon");
+    // Moons of Jupiter and Saturn, with their paths around the planet's equator.
+    const satellites = SATELLITES.map((info) => {
+      const planet = planets.find((p) => p.world.name === info.host)!;
+      const mesh = new THREE.Mesh(new THREE.SphereGeometry(planet.world.radius * 0.042 * info.size, 24, 16), new THREE.MeshStandardMaterial({ color: info.color, roughness: 1 }));
+      const far = squeezeMoon(info.km / (info.host === "Jupiter" ? 71_492 : 60_268)) * planet.world.radius;
+      const path = new THREE.Line(new THREE.BufferGeometry().setFromPoints(Array.from({ length: 129 }, (_, i) =>
+        new THREE.Vector3(Math.cos((i / 64) * Math.PI) * far, 0, Math.sin((i / 64) * Math.PI) * far))),
+        new THREE.LineBasicMaterial({ color: "#9fb4d0", transparent: true, opacity: 0.22, depthWrite: false }));
+      scene.add(mesh, path);
+      const name = document.createElement("span");
+      name.textContent = info.name;
+      names.append(name);
+      return { info, planet, mesh, path, name };
+    });
+    const moveMoons = () => {
+      const p = live.current;
+      for (const s of satellites) {
+        const at = p.target === s.info.host && !p.leaving ? moonSpot(s.info, time(), p.saturn) : null;
+        s.mesh.visible = s.path.visible = !!at;
+        s.name.hidden = !at;
+        if (!at) continue;
+        s.path.position.copy(s.planet.mesh.position);
+        s.path.quaternion.copy(s.planet.mesh.quaternion);
+        s.mesh.position.copy(s.planet.mesh.position).addScaledVector(at.clone().normalize(), squeezeMoon(at.length()) * s.planet.world.radius);
+      }
     };
     const planetTags = planets.map(({ world }) => tag(world.name, world.name));
 
@@ -262,6 +350,7 @@ export default function SolarSystem(props: Props) {
       for (const { world, mesh } of planets) if (mesh !== earth) mesh.quaternion.copy(planetTurn(world.body, now));
       earth.quaternion.copy(earthTurn(now));
       moon.position.copy(earth.position).addScaledVector(moonDirection(now), 0.8);
+      moon.quaternion.copy(planetTurn(Body.Moon, now));
       for (const c of clouds) {
         const au = eruptionDistance(c.eruption, now.getTime());
         const chosen = live.current.target === c.eruption.id;
@@ -269,7 +358,7 @@ export default function SolarSystem(props: Props) {
         const strength = au < 0.02 ? 0 : Math.max(0, Math.min(1, (1.9 - au) / 0.5));
         c.group.visible = strength > 0;
         c.group.scale.setScalar(Math.max(0.01, squeeze(au)));
-        for (const s of c.shells) s.material.uniforms.strength.value = strength * s.userData.share * (chosen ? 1.5 : c.eruption.arrives ? 1.1 : 0.5) * (atMars() ? 0.3 : 1);
+        for (const s of c.shells) s.material.uniforms.strength.value = strength * s.userData.share * (chosen ? 1.5 : c.eruption.arrives ? 1.1 : 0.5) * (atMars() ? 0.3 : isSignals(live.current.target) ? 0.35 : 1);
       }
     };
 
@@ -293,16 +382,31 @@ export default function SolarSystem(props: Props) {
         const top = new THREE.Vector3(0, 1, 0).applyQuaternion(mars.quaternion);
         return { look: mars.position.clone(), up: top, from: mars.position.clone().addScaledVector(over, rover ? 0.62 : 1.2) };
       }
+      if (onMoon(target)) {
+        // From Earth's side, to show the face we see, or straight above a landing site.
+        const site = sites.find((s) => s.site === siteFor(target));
+        const over = site ? site.dot.position.clone().normalize().applyQuaternion(moon.quaternion) : earth.position.clone().sub(moon.position).normalize();
+        return { look: moon.position.clone(), up: new THREE.Vector3(0, 1, 0).applyQuaternion(moon.quaternion), from: moon.position.clone().addScaledVector(over, site ? 0.27 : 0.37) };
+      }
       const world = planets.find((p) => p.world.name === target);
       const sunward = (at: THREE.Vector3) => at.clone().negate().normalize();
       const across = (at: THREE.Vector3) => up.clone().cross(at).normalize();
       if (world) {
         const at = world.mesh.position;
-        const r = world.world.radius * (target === "Saturn" ? 8 : 6);
+        const r = world.world.radius * (target === "Saturn" ? 10 : target === "Jupiter" ? 11 : 6) // room for their moons
+          * (size.width < 760 && (target === "Saturn" || target === "Jupiter") ? 1.75 : 1);
         // From the sunlit side, a little around and above, so the shadow line shows.
         return { look: at.clone(), up, from: at.clone().addScaledVector(sunward(at), r * 0.72).addScaledVector(across(at), r * 0.6).addScaledVector(up, r * 0.28) };
       }
       const tall = size.width - size.left < size.height;
+      const craft = crafts.find((c) => craftTarget(c.contact) === target);
+      if (craft) {
+        // Side on to the signal's path, with both ends in view.
+        const path = craft.at.clone().sub(earth.position);
+        const back = Math.max(2.6, path.length() * (tall ? 2.5 : 1.35));
+        const side = up.clone().cross(path).normalize();
+        return { look: earth.position.clone().addScaledVector(path, 0.5), up, from: earth.position.clone().addScaledVector(path, 0.5).addScaledVector(side, back * 0.88).addScaledVector(up, back * 0.47) };
+      }
       const cloud = clouds.find((c) => c.eruption.id === target);
       if (cloud) {
         // Side on, so the gap left between the eruption and Earth is easy to see.
@@ -311,7 +415,8 @@ export default function SolarSystem(props: Props) {
         return { look: middle, up, from: middle.clone().addScaledVector(side, tall ? 27 : 15).addScaledVector(up, tall ? 16 : 9) };
       }
       const middle = earth.position.clone().multiplyScalar(0.3);
-      return { look: middle, up, from: middle.clone().addScaledVector(across(earth.position), tall ? 44 : 27).addScaledVector(up, tall ? 30 : 17) };
+      const back = target === SIGNALS ? 1.9 : 1; // far enough to take in the outer planets
+      return { look: middle, up, from: middle.clone().addScaledVector(across(earth.position), (tall ? 44 : 27) * back).addScaledVector(up, (tall ? 30 : 17) * back) };
     };
 
     let flight: { a: Shot; b: Shot; began: number; lasts: number; done?: () => void } | null = null;
@@ -352,8 +457,8 @@ export default function SolarSystem(props: Props) {
       const r = renderer.domElement.getBoundingClientRect();
       pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2);
       ray.setFromCamera(pointer, camera);
-      const planet = ray.intersectObjects(planets.map((p) => p.mesh), false)[0];
-      if (planet) return planet.object.name;
+      const planet = ray.intersectObjects([moon, ...planets.map((p) => p.mesh)], false)[0];
+      if (planet) return planet.object.name || "Moon";
       const cloud = ray.intersectObjects(clouds.filter((c) => c.eruption.arrives && c.group.visible).map((c) => c.shells[0]), false)[0];
       return cloud ? clouds.find((c) => c.shells[0] === cloud.object)!.eruption.id : null;
     };
@@ -369,32 +474,43 @@ export default function SolarSystem(props: Props) {
     renderer.domElement.addEventListener("pointermove", hover);
 
     const at = new THREE.Vector3();
-    const label = (button: HTMLElement, position: THREE.Vector3, radius: number, hide: boolean) => {
+    const label = (button: HTMLElement, position: THREE.Vector3, radius: number, hide: boolean, down = 0) => {
       at.copy(position).project(camera);
       const [x, y] = [(at.x + 1) / 2 * size.width, (1 - at.y) / 2 * size.height];
       const pixels = (radius / camera.position.distanceTo(position)) * size.height / 2 / Math.tan((FOV / 2) * Math.PI / 180);
       button.hidden = hide || at.z > 1 || x < size.left || x > size.width - 40 || y < 0 || y > size.height - 20;
-      if (!button.hidden) button.style.transform = `translate(${Math.round(x + pixels + 6)}px, ${Math.round(y - 9)}px)`;
+      if (!button.hidden) button.style.transform = `translate(${Math.round(x + pixels + 6)}px, ${Math.round(y - 9 + down)}px)`;
     };
 
+    // While time is played ahead, travel along with the world being visited.
+    const visiting = () => (onMoon(target ?? null) ? moon : atMars() ? mars : planets.find((q) => q.world.name === target)?.mesh)?.position;
     renderer.setAnimationLoop((now) => {
       const p = live.current;
       if (p.eruptions !== drawn) buildClouds(p.eruptions);
       if (p.rovers !== placed) placeRovers(p.rovers);
+      const before = visiting()?.clone();
       place();
+      if (before) {
+        const moved = visiting()!.clone().sub(before);
+        if (flight) { flight.b.from.add(moved); flight.b.look.add(moved); }
+        else { camera.position.add(moved); controls.target.add(moved); }
+      }
+      if (p.contacts !== heard) placeCrafts(p.contacts);
+      moveSignals(now);
+      moveMoons();
       if (p.leaving && !leaving) {
         leaving = true;
         fly({ from: besideEarth(), look: earth.position.clone(), up: north }, 2200, () => live.current.onEarth());
       } else if (!p.leaving && p.target !== target) {
         // An eruption can be asked for before its data has arrived: wait for it.
         const known = p.target === null || WORLDS.some((w) => w.name === p.target) || clouds.some((c) => c.eruption.id === p.target)
-          || roverDots.some((r) => r.rover.name === p.target);
+          || roverDots.some((r) => r.rover.name === p.target) || p.target === SIGNALS || onMoon(p.target) || crafts.some((c) => craftTarget(c.contact) === p.target);
         if (known) {
           fly(shotFor(p.target), target === undefined ? 3400 : 2000);
           target = p.target;
           const world = WORLDS.find((w) => w.name === target);
-          controls.minDistance = atMars() ? 0.42 : world ? world.radius * 3 : 4; // closer than this, the maps blur
-          if (atMars()) visitMars();
+          controls.minDistance = atMars() ? 0.42 : onMoon(target) ? 0.16 : world ? world.radius * 3 : target?.startsWith("craft:") ? 1.2 : 4; // closer than this, the maps blur
+          visited(target);
         }
       }
       step(now);
@@ -408,8 +524,39 @@ export default function SolarSystem(props: Props) {
       // A planet's own orbit would run straight through it up close.
       for (const { world, line } of planets) line.visible = p.target !== world.name && !(world.name === "Mars" && atMars());
       planets.forEach(({ world, mesh }, i) =>
-        label(planetTags[i], mesh.position, world.radius, p.leaving || p.target === world.name || (atMars() && world.name === "Mars") || (near < 5 && p.target !== null)
-          || (near < 60 && world.radius > 0.4 && size.width < 760)));
+        label(planetTags[i], mesh.position, world.radius, p.leaving || p.target === world.name || (atMars() && world.name === "Mars") || ((near < 5 || p.target === "Jupiter" || p.target === "Saturn") && p.target !== null && !isSignals(p.target))
+          || (isSignals(p.target) && (world.name === "Mercury" || world.name === "Venus" || (world.name === "Mars" && near > 60)))
+          || (near < 60 && world.radius > 0.4 && size.width < 760 && !isSignals(p.target))));
+      const besideMoon = camera.position.distanceTo(moon.position);
+      label(moonTag, moon.position, 0.09, p.leaving || onMoon(p.target) || isSignals(p.target) || besideMoon > 5);
+      for (const { site, dot, button } of sites) {
+        const spotNow = dot.getWorldPosition(new THREE.Vector3());
+        const seen = onMoon(p.target) && besideMoon < 1 && spotNow.clone().sub(moon.position).dot(camera.position.clone().sub(spotNow)) > 0;
+        const chosen = p.target === siteTarget(site);
+        dot.visible = seen;
+        dot.scale.setScalar(camera.position.distanceTo(spotNow) * (chosen ? 1.1 : 0.8));
+        // Small screens only have room for the chosen name. Apollo 12 and 14 landed side by side.
+        label(button, spotNow, 0, !seen || p.leaving || (size.width < 760 && !chosen), site.name === "Apollo 12" ? -14 : 0);
+        button.setAttribute("aria-current", String(chosen));
+      }
+      const taken: DOMRect[] = []; // moons often line up, so a name that would cover another is left out
+      for (const s of satellites) {
+        if (!s.mesh.visible) continue;
+        label(s.name, s.mesh.position, s.planet.world.radius * 0.042 * s.info.size, false);
+        if (s.name.hidden) continue;
+        const box = s.name.getBoundingClientRect();
+        if (taken.some((t) => box.left < t.right && box.right > t.left && box.top < t.bottom && box.bottom > t.top)) s.name.hidden = true;
+        else taken.push(box);
+      }
+      for (const c of crafts) {
+        const world = c.host && planets.find((q) => q.world.name === (c.host === "Moon" ? "Earth" : c.host));
+        // From far out, names at the same world would pile up. The list beside this has them all.
+        const alone = !c.host || (size.width > 760 && c.host !== "Earth" && c.host !== "Moon" && crafts.filter((q) => q.host === c.host).length === 1);
+        const open = p.target === craftTarget(c.contact) || (p.target === SIGNALS && alone);
+        const own = !world || c.host === "Earth" || c.host === "Moon"; // these are drawn far enough out to carry their own name
+        label(c.button, own ? c.at : world!.mesh.position, own ? 0 : world!.world.radius, !open, own ? 0 : 16);
+        c.button.setAttribute("aria-current", String(p.target === craftTarget(c.contact)));
+      }
       for (const { rover, dot, button } of roverDots) {
         const spotNow = dot.getWorldPosition(new THREE.Vector3());
         const outward = spotNow.clone().sub(mars.position);
@@ -428,6 +575,7 @@ export default function SolarSystem(props: Props) {
       renderer.setAnimationLoop(null);
       observer.disconnect();
       controls.dispose();
+      bead.dispose();
       scene.traverse((o) => {
         const m = o as THREE.Mesh;
         m.geometry?.dispose();

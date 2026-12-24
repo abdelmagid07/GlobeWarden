@@ -80,6 +80,7 @@ export type Eruption = {
   id: string; left_sun: string; tenth_au_at: string;
   longitude: number; latitude: number; half_angle: number; speed: number;
   arrives: string | null; glancing: boolean; url: string | null;
+  ours: string | null; // when our own model expects it
 };
 
 export type SourceStatus = { source: string; last_success: string | null; late: boolean };

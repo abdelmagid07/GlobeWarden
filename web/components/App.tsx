@@ -7,8 +7,10 @@ import {
   type Eruption, type EventCollection, type EventDetail, type Hazard, type SourceStatus, type Space, type Version,
 } from "@/lib/hazards";
 import { liveMap, type Aurora, type City } from "@/lib/aurora";
+import { isLive, isSignals, SIGNALS, type Contact, type Signals } from "@/lib/dsn";
 import type { View } from "@/lib/earth";
 import type { Mars, Rover } from "@/lib/mars";
+import type { SaturnMoons } from "@/lib/moons";
 import type { Scorecard } from "@/lib/scorecard";
 import type { Focus } from "./Globe";
 import { Detail, Lists } from "./Panels";
@@ -23,6 +25,7 @@ const AuroraPanel = dynamic(() => import("./AuroraPanel"), { ssr: false });
 const PLAY_SECONDS = 14;
 const NONE: Eruption[] = [];
 const NO_ROVERS: Rover[] = [];
+const SILENCE: Contact[] = [];
 const PERIODS = [[1, "24 hours"], [7, "7 days"], [30, "30 days"]] as const;
 const VIEWS: [View, string, string][] = [
   ["live", "Live", "Day and night where they are right now"],
@@ -49,6 +52,7 @@ export default function App() {
   const [eruptions, setEruptions] = useState<Eruption[] | null>(null);
   const [card, setCard] = useState<Scorecard | null>(null);
   const [mars, setMars] = useState<Mars | null>(null);
+  const [saturn, setSaturn] = useState<SaturnMoons | null>(null);
   const [mounted, setMounted] = useState(false);
   const [trip, setTrip] = useState(0); // a new trip starts the solar system afresh, even mid-fade
   const looking = useRef<EarthView>({ lng: 0, lat: 18, pixels: 300 });
@@ -71,6 +75,25 @@ export default function App() {
     const timer = setInterval(load, 300_000);
     return () => { controller.abort(); clearInterval(timer); };
   }, [watching]);
+
+  const [signals, setSignals] = useState<Signals | null>(null);
+  const [signalsFailed, setSignalsFailed] = useState(false);
+  const listening = isSignals(target);
+  useEffect(() => {
+    if (!listening) return;
+    const controller = new AbortController();
+    const load = () => getJson<Signals>("/api/signals", controller.signal)
+      .then((s) => { setSignals(s); setSignalsFailed(false); setNow(Date.now()); })
+      .catch(() => { if (!controller.signal.aborted) setSignalsFailed(true); });
+    load();
+    const timer = setInterval(load, 60_000);
+    return () => { controller.abort(); clearInterval(timer); };
+  }, [listening]);
+  /** Signals only make sense live, so they stop any playing ahead. */
+  const visit = useCallback((to: string | null) => {
+    if (isSignals(to)) { clock.current = Date.now(); setAhead(null); setPlaying(false); }
+    setTarget(to);
+  }, []);
 
   const goSolar = useCallback((to: string | null) => {
     setWatching(false);
@@ -95,6 +118,7 @@ export default function App() {
       .catch(() => { if (!controller.signal.aborted) setEruptions((e) => e ?? []); });
     load();
     getJson<Mars>("/api/mars", controller.signal).then(setMars).catch(() => {});
+    getJson<SaturnMoons>("/api/saturn", controller.signal).then(setSaturn).catch(() => {});
     // Only adds a line about past forecasts, so the page works without it.
     getJson<Scorecard>("/api/scorecard", controller.signal).then(setCard).catch(() => {});
     const timer = setInterval(load, 300_000);
@@ -215,8 +239,8 @@ export default function App() {
         </div>
         {mounted && (
           <div className={place === "earth" ? "view over gone" : "view over"}>
-            <SolarSystem key={trip} eruptions={eruptions ?? NONE} rovers={mars?.rovers ?? NO_ROVERS} target={target} leaving={place === "leaving"} clock={clock}
-              earthView={() => looking.current} onSelect={setTarget} onZoomIn={goEarth} onEarth={arrived} />
+            <SolarSystem key={trip} eruptions={eruptions ?? NONE} rovers={mars?.rovers ?? NO_ROVERS} contacts={listening && isLive(signals, now) ? signals!.contacts : SILENCE} saturn={saturn} target={target} leaving={place === "leaving"} clock={clock}
+              earthView={() => looking.current} onSelect={visit} onZoomIn={goEarth} onEarth={arrived} />
           </div>
         )}
       </div>
@@ -228,12 +252,12 @@ export default function App() {
         </header>
         <div className="scroll" key={selected ?? target ?? (watching ? "aurora" : place)}>
           {place === "solar"
-            ? <SolarPanel target={target} eruptions={eruptions} space={space} card={card} mars={mars} now={ahead ?? now} onSelect={setTarget} onEarth={goEarth} />
+            ? <SolarPanel target={target} eruptions={eruptions} space={space} card={card} mars={mars} saturn={saturn} signals={signals} signalsFailed={signalsFailed} now={ahead ?? now} onSelect={visit} onEarth={goEarth} />
             : watching
             ? <AuroraPanel aurora={aurora} failed={auroraFailed} city={city} now={now} onCity={setCity} onClose={() => setWatching(false)} />
             : selected
             ? <Detail loading={!current} detail={current?.data ?? null} now={now} onClose={close} />
-            : <Lists notable={notable} changes={changes} space={space} now={now} onSelect={setSelected} onEruption={goSolar} onAurora={() => { setSelected(null); setWatching(true); }}
+            : <Lists notable={notable} changes={changes} space={space} now={now} onSelect={setSelected} onEruption={goSolar} onAurora={() => { setSelected(null); setWatching(true); }} onSignals={() => goSolar(SIGNALS)}
                 period={PERIODS.find(([value]) => value === days)![1]} />}
         </div>
         <footer aria-live="polite" title={checks.join("\n")}>
@@ -253,7 +277,7 @@ export default function App() {
         {place === "solar" ? (
           <>
             <div className="time">
-              {end && <button onClick={() => { if (playing || ahead) { setPlaying(false); setAhead(null); clock.current = Date.now(); } else setPlaying(true); }}>
+              {end && !listening && <button onClick={() => { if (playing || ahead) { setPlaying(false); setAhead(null); clock.current = Date.now(); } else setPlaying(true); }}>
                 {playing || ahead ? "Back to now" : "Play ahead to arrival"}</button>}
               <span>{ahead ? `${dateTime(new Date(ahead).toISOString())}, predicted` : "Showing now"}</span>
             </div>

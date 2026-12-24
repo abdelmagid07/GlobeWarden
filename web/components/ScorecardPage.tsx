@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { dateTime, getJson, until } from "@/lib/hazards";
-import { odds, share, type Arrived, type Forecast, type Kind, type Scorecard, type Timing } from "@/lib/scorecard";
+import { betterOnAll, odds, share, type Arrived, type Forecast, type Kind, type Scorecard, type Timing } from "@/lib/scorecard";
 import ArrivalChart, { columns, HourAxis } from "./ArrivalChart";
 
 const NASA = "#c67a2e";
@@ -51,6 +51,7 @@ export default function ScorecardPage() {
   }, []);
 
   const { nasa, guess } = card?.versus ?? {};
+  const test = card?.test;
   const fair = card?.arrived.filter((f) => f.guess_error_h !== null) ?? [];
   const [ours, theirs] = [fair.map((f) => f.guess_error_h!), fair.map((f) => f.error_h)];
   const [a, b] = [columns(theirs), columns(ours)];
@@ -90,6 +91,23 @@ export default function ScorecardPage() {
             </section>
           )}
 
+          {test?.nasa && test.ours && test.guess && (
+            <section>
+              <h2>Can we do better?</h2>
+              <p>{betterOnAll(test.ours, test.nasa) ? "So far, yes." : betterOnAll(test.nasa, test.ours) ? "Not yet." : "It’s close."} We built a small model that learns from past eruptions, using only their speed, direction and width. On forecasts since January 2025, it’s typically off by <b>{hours(test.ours.typical_h)}</b>, against <b>{hours(test.nasa.typical_h)}</b> for NASA.</p>
+              <Compare rows={[["NASA", test.nasa], ["Our model", test.ours], ["Average travel time", test.guess]]} />
+              <p className="hint">{test.nasa.count} arrivals, the same for all three. {test.closer_than_guess && test.closer_than_guess.from_h > 0 && "The model clearly beats the average travel time. "}{test.closer_than_nasa && test.closer_than_nasa.from_h < 0 && test.closer_than_nasa.to_h < 0
+                ? "NASA clearly beats the model."
+                : test.closer_than_nasa && betterOnAll(test.nasa, test.ours) && `NASA did better on every measure here, though its lead in average error, ${Math.abs(test.closer_than_nasa.closer_h).toFixed(1)} hours, could still be chance.`}</p>
+              <ul className="rules">
+                <li>We chose the model’s design using forecasts from 2023 and 2024, then tested it on later ones. We fixed one flaw in the test itself and reran it, but never adjusted the model to the results. In the design years it looked level with NASA, which shows why the separate test matters.</li>
+                <li>For each forecast, it learned only from eruptions that had already arrived. It never sees NASA’s arrival time.</li>
+                <li>It says when an eruption would arrive, not whether it will.</li>
+                <li>Since December 2026, it forecasts each new eruption before the outcome is known. {card.live.length === 0 ? "None of those have arrived yet." : `So far ${card.live.length} ${card.live.length === 1 ? "has" : "have"} arrived, and the model was closer than NASA on ${card.live.filter((l) => Math.abs(l.ours_h) < Math.abs(l.nasa_h)).length}.`}</li>
+              </ul>
+            </section>
+          )}
+
           <section>
             <h2>Year by year</h2>
             <table>
@@ -107,7 +125,7 @@ export default function ScorecardPage() {
               <tbody>
                 {card.waiting.map((f) => (
                   <tr key={f.id}><td title={dateTime(f.due)}>{day(f.due)}</td><td>{f.glancing ? "Glancing blow" : "Direct hit"}</td>
-                    <td>{Date.parse(f.due) > now ? `Due ${until(f.due, now)}` : "Waiting for NASA’s report"}</td></tr>
+                    <td>{Date.parse(f.due) > now ? `Due ${until(f.due, now)}` : "Waiting for NASA’s report"}{f.ours_due && <small>Our model: {dateTime(f.ours_due)}</small>}</td></tr>
                 ))}
                 {past.slice(0, all ? undefined : 12).map((f) => (
                   <tr key={f.id}><td title={dateTime(f.due)}>{f.url ? <a href={f.url} target="_blank" rel="noreferrer">{day(f.due)}</a> : day(f.due)}</td>
@@ -127,7 +145,7 @@ export default function ScorecardPage() {
               <li>NASA decides which eruption caused which arrival. If it misses links to arrivals far from their forecast, these results look better than they should.</li>
               <li>A forecast has three days after its time to get a recorded arrival.</li>
               <li>“Typically” is the middle result: half did better, half did worse.</li>
-              <li>The average travel time uses only trips finished before each forecast was made.</li>
+              <li>The average travel time uses only trips finished before each forecast was made. If a simulation followed several eruptions, it counts from the first.</li>
               <li>Older forecasts come from NASA’s archive, which NASA may have edited. Since December 2026, Heliowatch saves each one as it’s published.</li>
             </ul>
             <p className="hint">Data: <a href="https://kauai.ccmc.gsfc.nasa.gov/DONKI/" target="_blank" rel="noreferrer">NASA DONKI</a>. Heliowatch isn’t affiliated with NASA.</p>

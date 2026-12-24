@@ -8,10 +8,13 @@ import httpx
 import psycopg
 from psycopg.types.json import Jsonb
 
+from hazard import forecasts
 from hazard.aurora import AURORA_FEEDS
 from hazard.db import connect, migrate
+from hazard.dsn import DSN_FEEDS
 from hazard.feeds import FEEDS, Feed, Snapshot
 from hazard.mars import MARS_FEEDS
+from hazard.saturn import SATURN_FEEDS
 from hazard.space import SPACE_FEEDS
 from hazard.store import save_reports, withdraw_missing
 
@@ -50,6 +53,11 @@ def run_once(conn: psycopg.Connection, client: httpx.Client, feed: Feed | Snapsh
              "; ".join(batch.problems)[:2000] or None, run_id])
         log.info("%s %s: %d seen, %d new, %d changed, %d withdrawn", feed.name, status,
                  len(batch.reports), counts.added, counts.changed, counts.withdrawn)
+        if feed.source == "donki":
+            try:
+                forecasts.record(conn, now)
+            except Exception:  # our own forecast failing says nothing about NASA's feed
+                log.exception("the model couldn't forecast")
         return status
     except Exception as e:  # any failure is recorded, and the next check still happens
         log.warning("%s failed: %r", feed.name, e)
@@ -95,7 +103,8 @@ def main() -> None:
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())
     threads = [threading.Thread(target=poll_forever, args=(f, stop), name=f.name)
-               for f in FEEDS + SPACE_FEEDS + MARS_FEEDS + AURORA_FEEDS]
+               for f in FEEDS + SPACE_FEEDS + MARS_FEEDS + AURORA_FEEDS + DSN_FEEDS
+               + SATURN_FEEDS]
     for t in threads:
         t.start()
     for t in threads:
