@@ -132,7 +132,7 @@ Each phase ends with a working release, and later phases don't block earlier one
 - [x] Check GDACS's feed format and how often it overlaps with EONET and USGS
 - [x] Create the database tables
 - [ ] Deploy the EONET, USGS and GDACS pollers
-- [ ] Put the first events on a globe
+- [x] Put the first events on a globe
 - [ ] Run the first-report pilot on about 500 past earthquakes
 
 ## Success measures

@@ -1,17 +1,21 @@
-# Natural hazard globe
+# GlobeWarden
 
 A live 3D map of storms, floods, wildfires and earthquakes that remembers every version of every report. See [DESIGN.md](DESIGN.md) for the full plan.
 
-**Status:** the pollers and history database work. The globe comes next.
+**Status:** the pollers, history database, API and globe work. Location search and replay come next.
 
 ## Run it
 
-You need Docker.
+You need Docker, and Node.js 22 for the website.
 
 ```sh
 cp .env.example .env          # then set a password in .env
 docker compose up -d --build
 docker compose logs -f poller
+
+cd web
+npm install
+npm run dev                   # then open http://localhost:3000
 ```
 
 Open a database prompt with `docker compose exec db psql -U hazard`.
@@ -35,7 +39,9 @@ python -m venv .venv
 | [hazard/feeds.py](hazard/feeds.py) | Fetches each feed and converts it to one common shape |
 | [hazard/store.py](hazard/store.py) | Decides what is new, changed or withdrawn |
 | [hazard/poller.py](hazard/poller.py) | Runs one thread per feed and records every check |
+| [hazard/api.py](hazard/api.py) | Read-only API for the website; try it at http://localhost:8000/docs |
 | [migrations/](migrations/) | Database tables |
+| [web/](web/) | The globe: Next.js and MapLibre, on [OpenFreeMap](https://openfreemap.org) tiles |
 
 | Feed | Checked every | Covers |
 | --- | --- | --- |
@@ -46,7 +52,7 @@ python -m venv .venv
 
 ## Quirks in the data
 
-- **EONET start times are 5 hours early** for the events it takes from GDACS: 91 of 91 wildfires compared, and 18 of 19 floods. Times are saved exactly as sent, so correct for this when displaying wildfires.
+- **EONET start times are 5 hours early** for the events it takes from GDACS: 91 of 91 wildfires compared, and 18 of 19 floods. Times are saved exactly as sent, and the API corrects them for display.
 - **EONET withdrawals can't be detected.** It answers a lookup for a missing event with a server error, so the poller never claims an EONET report was withdrawn.
 - **USGS earthquakes can change ID.** `events.source_id` is the first ID we saw, and `aliases` holds all the current ones.
 - **USGS includes quarry blasts and explosions.** They are saved as `other_seismic`.
