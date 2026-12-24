@@ -41,7 +41,7 @@ python -m venv .venv
 | [hazard/poller.py](hazard/poller.py) | Runs one thread per feed and records every check |
 | [hazard/api.py](hazard/api.py) | Read-only API for the website; try it at http://localhost:8000/docs |
 | [migrations/](migrations/) | Database tables |
-| [web/](web/) | The globe: Next.js and MapLibre, on [OpenFreeMap](https://openfreemap.org) tiles |
+| [web/](web/) | The globe: Next.js and MapLibre, with [NASA GIBS](https://earthdata.nasa.gov/gibs) satellite imagery and [OpenFreeMap](https://openfreemap.org) labels |
 
 | Feed | Checked every | Covers |
 | --- | --- | --- |
@@ -49,6 +49,10 @@ python -m venv .venv
 | `usgs_month` | 1 hour | Late corrections to the past month's earthquakes |
 | `eonet` | 15 minutes | Storms, wildfires, icebergs |
 | `gdacs` | 15 minutes | Floods |
+
+## Imagery
+
+`web/public/earth` holds NASA's Blue Marble (day) and Black Marble (night) for the zoomed-out globe, so the first view never waits on NASA. Closer detail comes from NASA GIBS. Live mode blends the two photos by the sun's current position; the photos themselves are not live.
 
 ## Quirks in the data
 

@@ -97,7 +97,7 @@ def create_app(database_url: str | None = None) -> FastAPI:
         with pool.connection() as conn:
             rows = conn.execute(f"""
                 SELECT e.source, e.source_id, e.hazard, e.title, e.magnitude, e.magnitude_unit,
-                    e.closed_at IS NOT NULL AS ended,
+                    e.depth_km, e.closed_at IS NOT NULL AS ended,
                     e.last_activity_at + {SHIFT} AS time,
                     ST_AsGeoJSON(e.location, 4) AS location
                 FROM events e JOIN observations o ON o.id = e.latest_observation_id
@@ -131,10 +131,13 @@ def create_app(database_url: str | None = None) -> FastAPI:
 
     @app.get("/api/changes")
     def changes(response: Response, limit: Annotated[int, Query(ge=1, le=50)] = 20) -> list[dict]:
-        """The latest times an agency changed its mind about an event."""
+        """The latest revisions. Earthquakes under M2.5 are left out: few people feel them,
+        and their constant small corrections would bury everything else."""
         response.headers["Cache-Control"] = "public, max-age=30"
         with pool.connection() as conn:
             rows = conn.execute(f"{VERSIONS} WHERE p.id IS NOT NULL AND o.hazard <> 'other_seismic'"
+                                " AND (o.hazard <> 'earthquake'"
+                                "      OR greatest(o.magnitude, p.magnitude) >= 2.5)"
                                 " ORDER BY o.id DESC LIMIT %s", [limit * 3]).fetchall()
         described = [describe(r) for r in rows]
         return [d for d in described if d["changes"]][:limit]

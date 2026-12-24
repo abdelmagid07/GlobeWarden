@@ -3,18 +3,26 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  ago, ALL_HAZARDS, cleanTitle, getJson, HAZARDS, SOURCES,
+  ago, ALL_HAZARDS, getJson, HAZARDS, SOURCES,
   type EventCollection, type EventDetail, type Hazard, type SourceStatus, type Version,
 } from "@/lib/hazards";
+import type { View } from "@/lib/earth";
 import type { Focus } from "./Globe";
-import { Changes, Detail } from "./Panels";
+import { Detail, Lists } from "./Panels";
+import Symbol from "./Symbol";
 
 // The globe needs a real browser, so it is never rendered on the server.
 const Globe = dynamic(() => import("./Globe"), { ssr: false });
 const PERIODS = [[1, "24 hours"], [7, "7 days"], [30, "30 days"]] as const;
+const VIEWS: [View, string, string][] = [
+  ["live", "Live", "Day and night where they are right now"],
+  ["day", "Day", "The whole Earth in daylight"],
+  ["night", "Night", "The whole Earth at night"],
+];
 
 export default function App() {
   const [days, setDays] = useState(7);
+  const [view, setView] = useState<View>("live");
   const [shown, setShown] = useState<Hazard[]>(ALL_HAZARDS);
   const [events, setEvents] = useState<EventCollection | null>(null);
   const [changes, setChanges] = useState<Version[]>([]);
@@ -67,6 +75,16 @@ export default function App() {
     return total;
   }, [events]);
 
+  // Active storms first, then the strongest earthquakes.
+  const notable = useMemo(() => {
+    if (!events) return null;
+    const all = events.features.map((f) => f.properties);
+    const storms = all.filter((e) => e.hazard === "storm" && !e.ended);
+    const quakes = all.filter((e) => e.hazard === "earthquake" && e.magnitude !== null)
+      .sort((a, b) => b.magnitude! - a.magnitude!);
+    return [...storms, ...quakes].slice(0, 6);
+  }, [events]);
+
   const current = selected && detail?.key === selected ? detail : null;
   const focus = useMemo<Focus | null>(() => {
     const place = current?.data?.versions[0].location;
@@ -79,43 +97,51 @@ export default function App() {
 
   return (
     <main>
-      <Globe events={events} shown={shown} focus={focus} onSelect={setSelected} />
+      <aside>
+        <header>
+          <h1>GlobeWarden</h1>
+          <p>Natural hazards around the world, and how the reports about them change.</p>
+        </header>
+        <div className="scroll" key={selected ?? "lists"}>
+          {selected
+            ? <Detail loading={!current} detail={current?.data ?? null} now={now} onClose={close} />
+            : <Lists notable={notable} changes={changes} now={now} onSelect={setSelected}
+                period={PERIODS.find(([value]) => value === days)![1]} />}
+        </div>
+        <footer aria-live="polite">
+          {offline
+            ? <p className="late">{events ? "Can’t reach the server. Showing the last data received." : "Can’t reach the server. Trying again every minute."}</p>
+            : status.map((s) => (
+              <p key={s.source} className={s.late ? "late" : undefined}>
+                {SOURCES[s.source]}<span>{s.last_success ? `checked ${ago(s.last_success, now)}` : "not checked yet"}{s.late && ", late"}</span>
+              </p>
+            ))}
+        </footer>
+      </aside>
 
-      <header>
-        <h1>GlobeWarden</h1>
-        <p>Natural hazards right now, and how each report changed.</p>
-        <div className="periods" role="group" aria-label="Time period">
-          {PERIODS.map(([value, label]) => (
-            <button key={value} aria-pressed={days === value} onClick={() => setDays(value)}>{label}</button>
+      <div className="stage">
+        <Globe events={events} shown={shown} view={view} focus={focus} onSelect={setSelected} />
+      </div>
+
+      <div className="toolbar">
+        <div className="hazards" role="group" aria-label="Hazards shown">
+          {ALL_HAZARDS.map((h) => (
+            <button key={h} aria-pressed={shown.includes(h)} onClick={() => toggle(h)}>
+              <Symbol hazard={h} />{HAZARDS[h].label}<span>{events ? counts[h].toLocaleString() : ""}</span>
+            </button>
           ))}
         </div>
-        <ul className="legend">
-          {ALL_HAZARDS.map((h) => (
-            <li key={h}>
-              <button aria-pressed={shown.includes(h)} onClick={() => toggle(h)}>
-                <i style={{ background: HAZARDS[h].color }} />
-                {HAZARDS[h].label}
-                <span>{events ? counts[h].toLocaleString() : "–"}</span>
-              </button>
-            </li>
+        <label>Past
+          <select value={days} onChange={(e) => setDays(Number(e.target.value))}>
+            {PERIODS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>
+        <div className="views" role="group" aria-label="Earth view">
+          {VIEWS.map(([value, label, hint]) => (
+            <button key={value} title={hint} aria-pressed={view === value} onClick={() => setView(value)}>{label}</button>
           ))}
-        </ul>
-      </header>
-
-      {selected
-        ? <Detail key={selected} loading={!current} detail={current?.data ?? null} now={now} onClose={close} />
-        : <Changes changes={changes} now={now} loading={!events && !offline} onSelect={setSelected} />}
-
-      <footer aria-live="polite">
-        {offline
-          ? <span className="late">{events ? "Can’t reach the server. Showing the last data received." : "Can’t reach the server. Trying again every minute."}</span>
-          : status.map((s) => (
-            <span key={s.source} className={s.late ? "late" : undefined}>
-              {SOURCES[s.source]} {s.last_success ? `checked ${ago(s.last_success, now)}` : "not checked yet"}{s.late && " (late)"}
-            </span>
-          ))}
-      </footer>
-      <h2 className="sr-only">{current?.data ? cleanTitle(current.data.versions[0].title) : ""}</h2>
+        </div>
+      </div>
     </main>
   );
 }

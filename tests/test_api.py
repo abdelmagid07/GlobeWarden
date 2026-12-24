@@ -50,7 +50,8 @@ def test_history_explains_each_change(api, save):
     assert first["changes"] == [] and body["url"] == "https://x"
     assert newest["changes"][0] == {"field": "magnitude", "before": 1.22, "after": 1.11}
     assert newest["changes"][1]["field"] == "location" and 10 < newest["changes"][1]["after"] < 11
-    assert [c["source_id"] for c in api.get("/api/changes").json()] == ["q"]
+    save("usgs", report("big", 5.0)); save("usgs", report("big", 5.2))
+    assert [c["source_id"] for c in api.get("/api/changes").json()] == ["big"]  # "q" is too small
     assert api.get("/api/events/usgs/nope").status_code == 404
 
 

@@ -1,9 +1,16 @@
+// Each hazard has its own shape as well as a color. The same 24x24 paths draw the
+// symbols on the globe and in the toolbar.
 export const HAZARDS = {
-  earthquake: { label: "Earthquakes", color: "#f6b73c" },
-  wildfire: { label: "Wildfires", color: "#ff5b3a" },
-  storm: { label: "Storms", color: "#c08bff" },
-  flood: { label: "Floods", color: "#3f9dff" },
-  iceberg: { label: "Icebergs", color: "#dff4ff" },
+  earthquake: { label: "Earthquakes", one: "Earthquake", color: "#ffd84d",
+    path: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M12 6a6 6 0 1 1 0 12a6 6 0 0 1 0-12z" },
+  wildfire: { label: "Wildfires", one: "Wildfire", color: "#ff6a3d",
+    path: "M12.500 1.500c.5 4.500 6.500 6.500 6.500 13a7 7 0 0 1-14 0c0-3 1.400-4.800 3-6.500c.2 1.800.9 2.900 2 3.500c-.4-3.600.4-7 2.500-10z" },
+  storm: { label: "Storms", one: "Storm", color: "#ff9ff3",
+    path: "M12 7a5 5 0 1 0 0 10a5 5 0 0 0 0-10z M12 10a2 2 0 1 1 0 4a2 2 0 0 1 0-4z M7 12C6.500 6 11 2.500 19 3C15.500 4 13.500 5.200 12.500 7.200z M17 12C17.500 18 13 21.500 5 21C8.500 20 10.500 18.800 11.500 16.800z" },
+  flood: { label: "Floods", one: "Flood", color: "#5cc8ff",
+    path: "M2 8c3-3.500 5-3.500 7-1.500s4 2 6 0s4-2 7 1v3.500c-3-3-5-3-7-1s-4 2-6 0s-4-2-7 1.500z M2 16c3-3.500 5-3.500 7-1.500s4 2 6 0s4-2 7 1v3.500c-3-3-5-3-7-1s-4 2-6 0s-4-2-7 1.500z" },
+  iceberg: { label: "Icebergs", one: "Iceberg", color: "#ffffff",
+    path: "M2.500 13L9 3l4 5.500l2.500-2.500L21.500 13z M5 15.500h14L15 21.500H9z" },
 } as const;
 
 export type Hazard = keyof typeof HAZARDS;
@@ -19,6 +26,7 @@ export type EventProperties = {
   title: string;
   magnitude: number | null;
   magnitude_unit: string | null;
+  depth_km: number | null;
   ended: boolean;
   time: string;
 };
@@ -55,7 +63,9 @@ export async function getJson<T>(path: string, signal?: AbortSignal): Promise<T>
 }
 
 // EONET puts the agency's reference number in some names: "Wildfire in Kenya 1034721".
-export const cleanTitle = (title: string) => title.replace(/ \d{6,}$/, "");
+export const cleanTitle = (title: string) =>
+  // USGS starts every title with the magnitude, which we already show separately.
+  title.replace(/ \d{6,}$/, "").replace(/^M -?[\d.?]+ - /, "");
 
 export function ago(iso: string, now: number): string {
   const minutes = Math.max(0, Math.round((now - Date.parse(iso)) / 60_000));
