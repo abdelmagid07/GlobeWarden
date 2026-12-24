@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   DAY, liveTiles, loadLiveTile, LOCAL_DAY, LOCAL_NIGHT, LOCAL_ZOOM, MAX_ZOOM, NIGHT, openingLongitude, sunFrom, type View,
 } from "@/lib/earth";
+import { loadAuroraTile, showOnGlobe, unpack, type AuroraMap, type City } from "@/lib/aurora";
 import type { EarthView } from "./SolarSystem";
 import { createSky, moonInView, type SkyView } from "@/lib/sky";
 import { cleanTitle, HAZARDS, measure, SEVERITY, type EventCollection, type EventProperties, type Hazard } from "@/lib/hazards";
@@ -16,6 +17,8 @@ type Props = {
   view: View;
   focus: Focus | null;
   onSelect: (key: string | null) => void;
+  aurora: AuroraMap | null;                     // drawn as a glow, if given
+  home: City | null;                            // the place someone is checking for auroras
   away: boolean;                                // the solar system is showing instead
   looking: { current: EarthView };              // kept up to date with what the globe shows
   onLeave: () => void;                          // the visitor zoomed out past the globe
@@ -149,7 +152,7 @@ const drawFocus = () => draw(128, (c) => {
   }
 });
 
-export default function Globe({ events, shown, view, focus, onSelect, away, looking, onLeave }: Props) {
+export default function Globe({ events, shown, view, focus, onSelect, aurora, home: place, away, looking, onLeave }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const skyCanvas = useRef<HTMLCanvasElement>(null);
   const skyLabels = useRef<HTMLDivElement>(null);
@@ -165,6 +168,7 @@ export default function Globe({ events, shown, view, focus, onSelect, away, look
   useEffect(() => {
     maplibregl.setWorkerUrl("/maplibre/maplibre-gl-worker.mjs");
     maplibregl.addProtocol("live", loadLiveTile);
+    maplibregl.addProtocol("aurora", loadAuroraTile);
     const { clientWidth, clientHeight } = box.current!;
     // On wide screens the globe is centered in the space beside the text.
     const left = clientWidth > 760 ? SIDE : 0;
@@ -345,6 +349,31 @@ export default function Globe({ events, shown, view, focus, onSelect, away, look
       focus && focus.track.length > 1 ? feature({ type: "LineString", coordinates: unwrap(focus.track) }) : EMPTY);
     if (focus) map.flyTo({ center: focus.at, zoom: Math.max(map.getZoom(), 4), duration: 1800 });
   }, [map, focus]);
+
+  const [glow, glowFor] = [aurora?.grid, aurora?.for];
+  useEffect(() => {
+    if (!map || !glow || !glowFor) return;
+    showOnGlobe(unpack(glow));
+    map.addSource("aurora", { type: "raster", tiles: [`aurora://{z}/{x}/{y}/${glowFor}`], tileSize: 256, maxzoom: 3, attribution: "Aurora: NOAA" });
+    map.addLayer({ id: "aurora", type: "raster", source: "aurora", paint: { "raster-opacity": 0.85 } }, "borders");
+    return () => {
+      if (!map.getStyle()) return; // the whole map is already gone
+      map.removeLayer("aurora");
+      map.removeSource("aurora");
+    };
+  }, [map, glow, glowFor]);
+
+  useEffect(() => {
+    if (!map || !place) return;
+    const at: [number, number] = [place.lon, place.lat];
+    map.getSource<maplibregl.GeoJSONSource>("focus")?.setData({ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: at } });
+    // Look a little poleward, so the glow is in view as well as the place.
+    const lat = Math.max(-75, Math.min(75, place.lat + (place.magnetic > 0 ? 1 : -1) * 9));
+    // The same zoom level shows a bigger globe near the poles, so take that back out.
+    const zoom = home.current + 0.7 + Math.log2(Math.cos((lat * Math.PI) / 180));
+    map.flyTo({ center: [place.lon, lat], zoom, duration: 1800 });
+    return () => { if (map.getStyle()) map.getSource<maplibregl.GeoJSONSource>("focus")?.setData(EMPTY); };
+  }, [map, place]);
 
   return (
     <>

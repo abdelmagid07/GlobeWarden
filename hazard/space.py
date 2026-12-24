@@ -1,5 +1,6 @@
 """Feeds for hazards from beyond Earth: the Sun, asteroids and fireballs."""
 import os
+import re
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -127,6 +128,44 @@ def _noaa(path: str, parse):
     return fetch
 
 
+def bulletin_slots(text: str) -> list[dict]:
+    """The Kp table in NOAA's written 3-day forecast, in the shape its data feed uses."""
+    year = int(re.search(r"^:Issued: (\d{4})", text, re.M)[1])
+    head, table = re.search(r"^NOAA Kp index breakdown.*\n\s*\n(.+)\n((?:\d\d-\d\dUT.*\n?)+)", text, re.M).groups()
+    days = [datetime.strptime(f"{year} {d}", "%Y %b %d") for d in re.findall(r"[A-Z][a-z]{2} \d{1,2}", head)]
+    # A forecast issued in late December runs into the next year.
+    days = [d if d >= days[0] else d.replace(year=year + 1) for d in days]
+    slots = []
+    for row in table.splitlines():
+        cells = re.findall(r"(\d+\.\d+)(?: \((G\d)\))?", row)
+        if len(cells) != len(days) or not days:
+            raise ValueError(f"unexpected row {row!r}")
+        slots += [{"time_tag": (day + timedelta(hours=int(row[:2]))).isoformat(), "kp": float(kp),
+                   "observed": "predicted", "noaa_scale": scale or None}
+                  for day, (kp, scale) in zip(days, cells)]
+    return sorted(slots, key=lambda s: s["time_tag"])
+
+
+def kp_fetch(client: httpx.Client, now: datetime) -> Batch:
+    """For hours after midnight UTC the data feed skips the whole current day, though the
+    written forecast covers it. Fill only that hole, so the data feed wins where it has a value."""
+    r = client.get(f"{NOAA}/products/noaa-planetary-k-index-forecast.json").raise_for_status()
+    items = r.json()
+    batch = _parse_all(items, parse_kp)
+    start = now.replace(hour=now.hour // 3 * 3, minute=0, second=0, microsecond=0, tzinfo=None)
+    have = {i.get("time_tag") for i in items}
+    if all((start + timedelta(hours=3 * n)).isoformat() in have for n in range(8)):
+        return batch
+    try:
+        text = client.get(f"{NOAA}/text/3-day-forecast.txt").raise_for_status().text
+        extra = [s for s in bulletin_slots(text) if s["time_tag"] not in have and s["time_tag"] >= start.isoformat()]
+    except (httpx.HTTPError, TypeError, AttributeError, ValueError) as e:
+        batch.problems.append(f"no written forecast to fill the gap: {e!r}")
+        return batch
+    batch.reports += [parse_kp(s) for s in extra]
+    return batch
+
+
 # --- NASA JPL: asteroids passing Earth, possible future impacts, and fireballs ---
 
 JPL = "https://ssd-api.jpl.nasa.gov"
@@ -208,8 +247,7 @@ SPACE_FEEDS = [
     Feed("donki_archive", "donki", 7 * 24 * HOUR, timedelta(0), archive_fetch, cannot_confirm),
     Feed("noaa_flares", "noaa", HOUR / 12, 6 * 24 * HOUR,
          _noaa("json/goes/primary/xray-flares-7-day.json", parse_flare), cannot_confirm),
-    Feed("noaa_kp", "noaa", HOUR / 4, 6 * 24 * HOUR,
-         _noaa("products/noaa-planetary-k-index-forecast.json", parse_kp), cannot_confirm),
+    Feed("noaa_kp", "noaa", HOUR / 4, 6 * 24 * HOUR, kp_fetch, cannot_confirm),
     Feed("jpl_approaches", "jpl", 3 * HOUR, 6 * 24 * HOUR,
          _jpl_table("cad.api", lambda now: {
              "date-min": str((now - timedelta(days=7)).date()),

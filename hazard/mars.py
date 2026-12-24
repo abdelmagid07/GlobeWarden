@@ -1,22 +1,13 @@
 """What NASA's two working Mars rovers are seeing, and where they are."""
-from collections.abc import Callable
-from dataclasses import dataclass
 from datetime import timedelta
 
 import httpx
 
+from hazard.feeds import Snapshot
+
 SITE = "https://mars.nasa.gov"
 PHOTOS = 7  # one large, then three rows of two
 ROUTE_POINTS = 300
-
-
-@dataclass
-class Snapshot:
-    """A feed where only the latest state matters, so no history is kept."""
-    name: str
-    source: str
-    every: timedelta
-    fetch: Callable[[httpx.Client], dict]
 
 
 def _json(client: httpx.Client, path: str, params: dict | None = None) -> dict:

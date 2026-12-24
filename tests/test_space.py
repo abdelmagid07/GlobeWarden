@@ -93,7 +93,8 @@ def test_space_summary(conn, save):
     def kp(hours, value, state):
         at = (NOW + timedelta(hours=hours)).replace(tzinfo=None).isoformat()
         return space.parse_kp({"time_tag": at, "kp": value, "observed": state})
-    save(space.parse_cme(cme()), kp(-6, 4.0, "observed"), kp(-3, 2.0, "observed"), kp(9, 5.0, "predicted"))
+    save(space.parse_cme(cme()), kp(-6, 4.0, "observed"), kp(-3, 2.0, "observed"),
+         kp(-4, 7.0, "predicted"), kp(9, 5.0, "predicted"))  # the first is over, so it can't be the peak
     i = conn.info
     with TestClient(create_app(f"postgresql://{i.user}:{i.password}@{i.host}:{i.port}/{i.dbname}")) as api:
         body = api.get("/api/space").json()
@@ -104,3 +105,41 @@ def test_space_summary(conn, save):
     save(space.parse_cme(cme(arrives=-1)))
     with TestClient(create_app(f"postgresql://{i.user}:{i.password}@{i.host}:{i.port}/{i.dbname}")) as api:
         assert api.get("/api/space").json()["arrivals"] == []  # already due
+
+
+BULLETIN = """:Product: 3-Day Forecast
+:Issued: 2026 Dec 31 0035 UTC
+
+NOAA Kp index breakdown Dec 31-Jan 02 2027
+
+             Dec 31       Jan 01       Jan 02
+00-03UT       5.00 (G1)    3.67         2.67         
+03-06UT       4.67 (G1)    3.67         3.00         
+
+Rationale: G1 (Minor) storms are likely.
+"""
+
+
+def test_written_forecast_is_read_across_new_year():
+    slots = space.bulletin_slots(BULLETIN)
+    assert len(slots) == 6
+    assert slots[0] == {"time_tag": "2026-12-31T00:00:00", "kp": 5.0, "observed": "predicted", "noaa_scale": "G1"}
+    assert slots[-1] == {"time_tag": "2027-01-02T03:00:00", "kp": 3.0, "observed": "predicted", "noaa_scale": None}
+
+
+def kp_from(items, bulletin):
+    def answer(request):
+        return httpx.Response(200, json=items) if request.url.path.endswith(".json") else bulletin
+    with httpx.Client(transport=httpx.MockTransport(answer)) as client:
+        return space.kp_fetch(client, datetime(2026, 12, 31, 3, 20, tzinfo=UTC))
+
+
+def test_a_hole_in_the_kp_feed_is_filled_without_replacing_its_values():
+    items = [{"time_tag": "2027-01-01T00:00:00", "kp": 1.0, "observed": "predicted", "noaa_scale": None}]
+    batch = kp_from(items, httpx.Response(200, text=BULLETIN))
+    found = {r.source_id: r.magnitude for r in batch.reports}
+    assert not batch.problems
+    assert found["KP:2027-01-01T00:00:00"] == 1.0 and found["KP:2026-12-31T03:00:00"] == 4.67
+    assert "KP:2026-12-31T00:00:00" not in found  # already over, so not a prediction any more
+    broken = kp_from(items, httpx.Response(200, text="Maintenance"))
+    assert broken.problems and len(broken.reports) == 1

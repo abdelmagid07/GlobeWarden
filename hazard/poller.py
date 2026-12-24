@@ -8,9 +8,10 @@ import httpx
 import psycopg
 from psycopg.types.json import Jsonb
 
+from hazard.aurora import AURORA_FEEDS
 from hazard.db import connect, migrate
-from hazard.feeds import FEEDS, Feed
-from hazard.mars import MARS_FEEDS, Snapshot
+from hazard.feeds import FEEDS, Feed, Snapshot
+from hazard.mars import MARS_FEEDS
 from hazard.space import SPACE_FEEDS
 from hazard.store import save_reports, withdraw_missing
 
@@ -94,7 +95,7 @@ def main() -> None:
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())
     threads = [threading.Thread(target=poll_forever, args=(f, stop), name=f.name)
-               for f in FEEDS + SPACE_FEEDS + MARS_FEEDS]
+               for f in FEEDS + SPACE_FEEDS + MARS_FEEDS + AURORA_FEEDS]
     for t in threads:
         t.start()
     for t in threads:

@@ -216,7 +216,8 @@ def create_app(database_url: str | None = None) -> FastAPI:
             return row and {k: row[k] for k in ("source_id", "title", "magnitude", "time")}
 
         seen = [r for r in kp if r["review_status"] != "predicted"]
-        ahead = [r for r in kp if r["review_status"] == "predicted"]
+        # Measurements can lag by hours, so a prediction may outlive its 3-hour slot.
+        ahead = [r for r in kp if r["review_status"] == "predicted" and r["time"] > now - timedelta(hours=3)]
         return {
             "kp_now": brief(max(seen, key=lambda r: r["time"], default=None)),
             "kp_peak": brief(max(ahead, key=lambda r: r["magnitude"], default=None)),
@@ -250,6 +251,19 @@ def create_app(database_url: str | None = None) -> FastAPI:
                 "arrives": hit and hit["arrives"], "glancing": bool(hit and hit["glancing"]),
                 "url": r["raw"].get("link")})
         return found
+
+    @app.get("/api/aurora")
+    def aurora(response: Response) -> dict:
+        """NOAA's live aurora map, and its forecast of magnetic activity for the coming nights.
+        The browser works out what that means for a place, so nobody's location comes here."""
+        response.headers["Cache-Control"] = "public, max-age=300"
+        with pool.connection() as conn:
+            row = conn.execute("SELECT data, checked_at FROM snapshots WHERE name = 'aurora'").fetchone()
+            slots = conn.execute(
+                "SELECT occurred_at AS time, magnitude AS kp FROM events WHERE listing = 'listed'"
+                " AND hazard = 'geomagnetic' AND occurred_at > now() - interval '3 hours'"
+                " ORDER BY occurred_at").fetchall()
+        return {"map": row and row["data"], "checked_at": row and row["checked_at"], "slots": slots}
 
     @app.get("/api/mars")
     def mars(response: Response) -> dict:

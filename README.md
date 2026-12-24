@@ -38,6 +38,7 @@ python -m venv .venv
 | --- | --- |
 | [hazard/feeds.py](hazard/feeds.py) | Fetches each feed and converts it to one common shape |
 | [hazard/space.py](hazard/space.py) | The same for solar, asteroid and fireball feeds |
+| [hazard/aurora.py](hazard/aurora.py), [hazard/mars.py](hazard/mars.py) | Feeds where only the latest copy matters |
 | [hazard/store.py](hazard/store.py) | Decides what is new, changed or withdrawn |
 | [hazard/poller.py](hazard/poller.py) | Runs one thread per feed and records every check |
 | [hazard/api.py](hazard/api.py) | Read-only API for the website; try it at http://localhost:8000/docs |
@@ -73,8 +74,21 @@ Zooming out from Earth opens the solar system, drawn with Three.js. Planets are 
 
 Every two hours the poller asks NASA for both rovers' photos, position and route (`hazard/mars.py`). Only the latest good copy is kept, in the `snapshots` table, so an outage at NASA never empties the page. Browsers load the photos straight from NASA. The globe uses the Solar System Scope map with its colors toned down, and every planet is turned to its real tilt and time of day.
 
+## Aurora tonight
+
+The green glow on the globe is NOAA's live aurora map, refreshed every 10 minutes (`hazard/aurora.py`). The verdict for a city is worked out in the browser (`web/lib/aurora.ts`):
+
+1. Auroras follow magnetic latitude, so `scripts/build_cities.py` works it out ahead of time for 28,570 places by following Earth's magnetic field lines.
+2. [NOAA's rule of thumb](https://www.swpc.noaa.gov/content/tips-viewing-aurora) says how close to the equator auroras reach: 66° magnetic latitude when the field is calm, and 2° farther for each step of the Kp index. Up to 2° beyond that counts as low in the sky, and up to 3° as a slim chance. In storms the slim chance stretches to the latitudes on [NOAA's storm scale](https://www.swpc.noaa.gov/noaa-scales-explanation), which reach 40° at Kp 9.
+3. Only the hours when the Sun is at least 10° below the horizon count. Clouds are not included.
+
+The words, such as "slim chance", are our reading of that rule, not NOAA's forecast for the city. Searching happens in a list that ships with the site, so the city is never sent to the server or saved. Like any map, the globe does load NASA images of the area it shows.
+
+Places come from [GeoNames](https://www.geonames.org) (CC BY 4.0), and the magnetic field model is [IGRF-14](https://www.ncei.noaa.gov/products/international-geomagnetic-reference-field).
+
 ## Quirks in the data
 
+- **NOAA's Kp feed skips a day.** After midnight UTC it can jump from yesterday's measurements to tomorrow's forecast. The poller fills the hole from NOAA's written 3-day forecast.
 - **EONET start times are 5 hours early** for the events it takes from GDACS: 91 of 91 wildfires compared, and 18 of 19 floods. Times are saved exactly as sent, and the API corrects them for display.
 - **EONET withdrawals can't be detected.** It answers a lookup for a missing event with a server error, so the poller never claims an EONET report was withdrawn.
 - **USGS earthquakes can change ID.** `events.source_id` is the first ID we saw, and `aliases` holds all the current ones.

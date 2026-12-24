@@ -6,6 +6,7 @@ import {
   ago, ALL_HAZARDS, dateTime, getJson, HAZARDS, SEVERITY, SOURCES,
   type Eruption, type EventCollection, type EventDetail, type Hazard, type SourceStatus, type Space, type Version,
 } from "@/lib/hazards";
+import { liveMap, type Aurora, type City } from "@/lib/aurora";
 import type { View } from "@/lib/earth";
 import type { Mars, Rover } from "@/lib/mars";
 import type { Scorecard } from "@/lib/scorecard";
@@ -18,6 +19,7 @@ import Symbol from "./Symbol";
 const Globe = dynamic(() => import("./Globe"), { ssr: false });
 const SolarSystem = dynamic(() => import("./SolarSystem"), { ssr: false });
 const SolarPanel = dynamic(() => import("./SolarPanel"), { ssr: false });
+const AuroraPanel = dynamic(() => import("./AuroraPanel"), { ssr: false });
 const PLAY_SECONDS = 14;
 const NONE: Eruption[] = [];
 const NO_ROVERS: Rover[] = [];
@@ -55,7 +57,23 @@ export default function App() {
   const [ahead, setAhead] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
 
+  const [watching, setWatching] = useState(false); // the aurora view is open
+  const [aurora, setAurora] = useState<Aurora | null>(null);
+  const [auroraFailed, setAuroraFailed] = useState(false);
+  const [city, setCity] = useState<City | null>(null); // kept in memory only
+  useEffect(() => {
+    if (!watching) return;
+    const controller = new AbortController();
+    const load = () => getJson<Aurora>("/api/aurora", controller.signal)
+      .then((a) => { setAurora(a); setAuroraFailed(false); })
+      .catch(() => { if (!controller.signal.aborted) setAuroraFailed(true); });
+    load();
+    const timer = setInterval(load, 300_000);
+    return () => { controller.abort(); clearInterval(timer); };
+  }, [watching]);
+
   const goSolar = useCallback((to: string | null) => {
+    setWatching(false);
     clock.current = Date.now();
     setAhead(null); setPlaying(false); setSelected(null); setTarget(to); setMounted(true); setTrip((n) => n + 1); setPlace("solar");
   }, []);
@@ -142,16 +160,20 @@ export default function App() {
     return () => controller.abort();
   }, [selected]);
 
+  const pick = useCallback((key: string | null) => {
+    setSelected(key);
+    if (key) setWatching(false);
+  }, []);
   const close = useCallback(() => setSelected(null), []);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { close(); setTarget(null); } };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { close(); setTarget(null); setWatching(false); } };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [close]);
 
   // On phones the whole panel scrolls, so start each new view at its top.
   const panel = useRef<HTMLElement>(null);
-  useEffect(() => { panel.current?.scrollTo(0, 0); }, [selected, target, place]);
+  useEffect(() => { panel.current?.scrollTo(0, 0); }, [selected, target, place, watching]);
 
   const counts = useMemo(() => {
     const total = Object.fromEntries(ALL_HAZARDS.map((h) => [h, 0])) as Record<Hazard, number>;
@@ -187,7 +209,8 @@ export default function App() {
     <main>
       <div className="stage">
         <div className={place === "solar" || place === "leaving" ? "view gone" : "view"}>
-          <Globe events={events} shown={shown} view={view} focus={focus} onSelect={setSelected}
+          <Globe events={events} shown={shown} view={view} focus={focus} onSelect={pick}
+            aurora={watching ? liveMap(aurora, now) : null} home={watching ? city : null}
             away={place !== "earth"} looking={looking} onLeave={() => goSolar(null)} />
         </div>
         {mounted && (
@@ -203,12 +226,14 @@ export default function App() {
           <h1>Heliowatch</h1>
           <p>Hazards on Earth, and heading for it</p>
         </header>
-        <div className="scroll" key={selected ?? target ?? place}>
+        <div className="scroll" key={selected ?? target ?? (watching ? "aurora" : place)}>
           {place === "solar"
             ? <SolarPanel target={target} eruptions={eruptions} space={space} card={card} mars={mars} now={ahead ?? now} onSelect={setTarget} onEarth={goEarth} />
+            : watching
+            ? <AuroraPanel aurora={aurora} failed={auroraFailed} city={city} now={now} onCity={setCity} onClose={() => setWatching(false)} />
             : selected
             ? <Detail loading={!current} detail={current?.data ?? null} now={now} onClose={close} />
-            : <Lists notable={notable} changes={changes} space={space} now={now} onSelect={setSelected} onEruption={goSolar}
+            : <Lists notable={notable} changes={changes} space={space} now={now} onSelect={setSelected} onEruption={goSolar} onAurora={() => { setSelected(null); setWatching(true); }}
                 period={PERIODS.find(([value]) => value === days)![1]} />}
         </div>
         <footer aria-live="polite" title={checks.join("\n")}>

@@ -24,6 +24,7 @@ The rule for what belongs: it can affect people or spacecraft. Everything else i
 - **See what is coming**: eruptions on their way, solar storm forecasts and asteroid passes, with countdowns.
 - **Zoom out** to the solar system and watch an eruption cross space toward Earth.
 - **Visit a world**, starting with Mars and the latest rover photos.
+- **Check for auroras** tonight from any city, without the city leaving the browser.
 - **Open an event** to see its source and how the report changed.
 - **Replay** a past event as it was known at each moment.
 - **Check the scorecard** to see how accurate the predictions have been.
@@ -38,7 +39,7 @@ Each hazard comes from one feed, so no event appears twice. Counts are from Dece
 | [EONET](https://eonet.gsfc.nasa.gov/docs/v3) | Storms, wildfires, icebergs | Times for events taken from GDACS are 5 hours early; withdrawals can't be confirmed |
 | [GDACS](https://www.gdacs.org) | Floods | Searches appear to stop at 100 results |
 | [NASA DONKI](https://api.nasa.gov) | Solar eruptions, arrival predictions, shocks that arrived | Needs a free key; at most 60 days per request |
-| [NOAA SWPC](https://services.swpc.noaa.gov) | Solar flares; geomagnetic activity, predicted and observed | The flare feed covers 7 days |
+| [NOAA SWPC](https://services.swpc.noaa.gov) | Solar flares; geomagnetic activity, predicted and observed; live aurora map | The flare feed covers 7 days; the geomagnetic feed can skip the current day, filled from the written forecast |
 | [NASA JPL](https://ssd-api.jpl.nasa.gov) | Asteroid passes, possible impacts, fireballs | Most asteroid sizes are estimates |
 
 These also returned live data in a first test, and are for later phases: [JPL Horizons](https://ssd.jpl.nasa.gov/horizons/) for planet and spacecraft positions, [NASA's Deep Space Network](https://eyes.nasa.gov/dsn/dsn.html) for which spacecraft are in contact, and raw photos from the Perseverance and Curiosity rovers.
@@ -133,11 +134,12 @@ Monitoring with Prometheus and Grafana follows once the public parts work.
 - [ ] Choose a host
 - [x] Zoom from Earth to the solar system, with eruptions on their way
 - [x] Mars: both rovers in place on a globe, with their latest photos, routes and local time, and eruptions heading there
+- [x] Aurora tonight: NOAA's live map on the globe, and the chances for a city over the next nights
 - [ ] Place close asteroids in the solar system, using positions from JPL Horizons
 
 ## Later ideas
 
-- **What it means for you:** the chance of seeing an aurora tonight from your city, and hazards nearby. Locations are never stored.
+- **Hazards near you**, worked out in the browser so locations are never sent or stored.
 - **Who's talking:** live contacts between NASA's antennas and distant spacecraft, with how long the signal takes.
 - **Alerts** for big events, such as a strong solar storm arriving.
 - **First-report study:** how much the first report of an event can be trusted.

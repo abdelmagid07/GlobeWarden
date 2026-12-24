@@ -49,6 +49,15 @@ class Feed:
     lookup: Callable[[httpx.Client, str], Lookup]
 
 
+@dataclass
+class Snapshot:
+    """A feed where only the latest state matters, so no history is kept."""
+    name: str
+    source: str
+    every: timedelta
+    fetch: Callable[[httpx.Client], dict]
+
+
 def _parse_all(items: list[dict], parse: Callable[[dict], Report | None]) -> Batch:
     """Parse each item alone, so one malformed report can't lose the rest."""
     batch = Batch()

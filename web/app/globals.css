@@ -146,3 +146,16 @@ footer { padding: 12px 0 18px; font-size: 12px; color: var(--dim); }
 .viewer button { padding: 8px 0; }
 .viewer button:hover { text-decoration: underline; text-underline-offset: 3px; }
 .world-names button[aria-current="true"] { color: #fff; font-weight: 600; }
+
+.more.line { text-decoration: underline; text-underline-offset: 3px; }
+.finder { position: relative; margin-top: 14px; }
+.finder input { width: 100%; font: inherit; font-size: 15px; color: var(--ink); background: #00000080; border: 0; border-bottom: 1px solid #ffffff60; padding: 7px 0; }
+.finder input::placeholder { color: var(--dim); }
+.finder input:focus { outline: 0; border-color: var(--ink); }
+.finder .more { text-decoration: underline; text-underline-offset: 3px; }
+.finder ul { position: absolute; z-index: 1; top: 37px; left: 0; right: 0; list-style: none; padding: 0; background: #0b0d10; border: 1px solid var(--line); }
+.finder li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 10px; cursor: pointer; }
+.finder li[aria-selected="true"] { background: #ffffff18; }
+.finder li small { text-align: right; }
+.finder + .hint { margin-top: 14px; }
+@media (max-width: 760px) { .finder input { font-size: 16px; } }

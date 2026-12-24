@@ -15,9 +15,9 @@ const Icon = ({ shape, color }: { shape: keyof typeof ICONS; color: string }) =>
   <svg className="symbol" viewBox="0 0 24 24" width={13} height={13} aria-hidden="true"><path d={ICONS[shape]} fill={color} fillRule="evenodd" /></svg>
 );
 
-type Props = { space: Space | null; now: number; onEruption: (id: string) => void };
+type Props = { space: Space | null; now: number; onEruption: (id: string) => void; onAurora?: () => void };
 
-export default function SpaceList({ space, now, onEruption }: Props) {
+export default function SpaceList({ space, now, onEruption, onAurora }: Props) {
   if (!space) return null;
   const { kp_now, kp_peak, flare, asteroid, arrivals } = space;
   const ahead = kp_peak && storm(kp_peak.magnitude);
@@ -39,7 +39,7 @@ export default function SpaceList({ space, now, onEruption }: Props) {
           <li className="row">
             <Icon shape="field" color={storm(kp_now.magnitude) ? "#ffa629" : kp_now.magnitude >= 3.5 ? "#efe3a4" : "#7fd6a4"} />
             <span>{capital(storm(kp_now.magnitude) ?? (kp_now.magnitude >= 3.5 ? "magnetic field unsettled" : "magnetic field calm"))}
-              <small>{ahead ? `${capital(ahead)} possible ${until(kp_peak.time, now)}` : "No storm forecast in the next 3 days"}</small></span>
+              <small>{ahead ? `${capital(ahead)} possible ${Date.parse(kp_peak.time) <= now ? "now" : until(kp_peak.time, now)}` : "No storm forecast in the next 3 days"}</small></span>
             <time title="Geomagnetic activity index, 0 to 9">Kp {Math.round(kp_now.magnitude)}</time>
           </li>
         )}
@@ -62,6 +62,7 @@ export default function SpaceList({ space, now, onEruption }: Props) {
           </li>
         )}
       </ol>
+      {onAurora && <div><button className="more line" onClick={onAurora}>Can I see the aurora tonight?</button></div>}
       <Link href="/scorecard" className="more">How often are these forecasts right?</Link>
     </section>
   );
