@@ -1,13 +1,41 @@
+# Secrets
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python
 .venv/
 __pycache__/
 .pytest_cache/
+
+# Website
 node_modules/
 .next/
+.vercel/
 next-env.d.ts
 *.tsbuildinfo
+npm-debug.log*
 web/public/maplibre/
+
+# Database copies
 backups/
+*.dump
+
+# Terraform. Its .terraform.lock.hcl belongs in Git, so everyone gets the same versions.
 .terraform/
-*.tfstate*
+*.tfstate
+*.tfstate.*
 *.tfvars
+*.tfplan
+crash.log
+
+# Images for the portfolio site
+portfolio/
+
+# Editors and systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
